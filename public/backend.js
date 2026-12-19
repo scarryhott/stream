@@ -1,0 +1,492 @@
+(function () {
+  let state = null;
+  let busy = false;
+
+  const movementPill = document.getElementById("movement-pill");
+  const opsLiveDot = document.getElementById("ops-live-dot");
+  const opsHeaderStatus = document.getElementById("ops-header-status");
+  const opsHypothesis = document.getElementById("ops-hypothesis");
+  const badgePhase1 = document.getElementById("badge-phase1");
+  const badgePhase2 = document.getElementById("badge-phase2");
+  const progressPercent = document.getElementById("progress-percent");
+  const progressTelemetry = document.getElementById("progress-telemetry");
+  const progressTrack = document.getElementById("progress-track");
+  const progressFill = document.getElementById("progress-fill");
+  const stageList = document.getElementById("stage-list");
+  const blockerList = document.getElementById("blocker-list");
+  const channelTbody = document.getElementById("channel-tbody");
+  const externalCountLabel = document.getElementById("external-count-label");
+  const feedbackLog = document.getElementById("feedback-log");
+  const fbCountLabel = document.getElementById("fb-count-label");
+
+  const feedbackForm = document.getElementById("feedback-form");
+  const fbCategory = document.getElementById("fb-category");
+  const fbSeverity = document.getElementById("fb-severity");
+  const fbDiagnosis = document.getElementById("fb-diagnosis");
+  const fbAction = document.getElementById("fb-action");
+  const fbInject = document.getElementById("fb-inject");
+  const btnSubmitFeedback = document.getElementById("btn-submit-feedback");
+  const btnOpsImprove = document.getElementById("btn-ops-improve");
+  const btnOpsLoopToggle = document.getElementById("btn-ops-loop-toggle");
+  const btnOpsLoopStep = document.getElementById("btn-ops-loop-step");
+  const loopPhaseBadge = document.getElementById("loop-phase-badge");
+  const loopTicksBadge = document.getElementById("loop-ticks-badge");
+  const loopSubtitle = document.getElementById("loop-subtitle");
+  const loopFrameStream = document.getElementById("loop-frame-stream");
+  const connectorStrip = document.getElementById("connector-strip");
+  const campaignList = document.getElementById("campaign-list");
+  const toastEl = document.getElementById("toast");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+  }
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function apiPost(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    });
+    const raw = await res.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = { error: raw.slice(0, 140) || `Request failed (${res.status})` };
+    }
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  }
+
+  const CHANNEL_STATUSES = [
+    ["not_started", "Not started"],
+    ["ready_local", "Ready locally"],
+    ["spec_ready", "Spec ready"],
+    ["queued_unauthorized", "Queued (needs auth)"],
+    ["local_active", "Active locally"],
+    ["published", "Published"],
+    ["live", "Live counterparties"]
+  ];
+
+  function renderAll() {
+    if (!state || !state.ops) return;
+    const ops = state.ops;
+    const m = state.metrics;
+
+    // Header & movement pill
+    movementPill.textContent = ops.movementState;
+    movementPill.className = `movement-pill ${ops.movementState}`;
+    opsHeaderStatus.textContent = `seq #${state.headSeq} · ${ops.progressPercent}% to contract · policy v${m.promptVersion} · F=${m.freeEnergy.toFixed(2)}`;
+    opsHypothesis.textContent = ops.businessHypothesis;
+
+    // Closure badges & progress bar
+    badgePhase1.textContent = ops.phase1ClosureReady
+      ? `Phase 1: Closed (${m.minedSettlements} settled)`
+      : "Phase 1: 0 settled contracts";
+    badgePhase1.className = `closure-tag ${ops.phase1ClosureReady ? "ready" : ""}`;
+
+    badgePhase2.textContent = ops.phase2ClosureReady
+      ? "Phase 2: Active inference loop"
+      : "Phase 2: Staged (needs ≥3 settled & F≤0.25)";
+    badgePhase2.className = `closure-tag ${ops.phase2ClosureReady ? "ready" : ""}`;
+
+    progressPercent.textContent = `${ops.progressPercent}%`;
+    progressTelemetry.textContent = `seq #${state.headSeq} · policy v${m.promptVersion} · F=${m.freeEnergy.toFixed(2)} · ${m.minedSettlements} mined · ${ops.externalParticipants} external`;
+    progressFill.style.width = `${ops.progressPercent}%`;
+    progressTrack.setAttribute("aria-valuenow", String(ops.progressPercent));
+
+    // 5-stage progress cards
+    stageList.innerHTML = ops.stages
+      .map(
+        (s) => `
+          <div class="stage-card">
+            <div class="stage-top">
+              <span class="stage-status ${esc(s.status)}">${esc(s.status.replace("_", " "))}</span>
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${s.score}/20</span>
+            </div>
+            <div class="stage-name">${esc(s.label)}</div>
+            <div class="stage-detail">${esc(s.detail)}</div>
+          </div>
+        `
+      )
+      .join("");
+
+    // Live Consensus Loop Stream panel
+    const loop = state.loopState || { active: false, phase: "IDLE", ticksRun: 0, pausedReason: null };
+    btnOpsLoopToggle.textContent = loop.active ? "Pause Loop" : "Stream Loop";
+    btnOpsLoopToggle.classList.toggle("btn-primary", !loop.active);
+    loopPhaseBadge.textContent = loop.active ? `LIVE · ${loop.phase}` : loop.phase;
+    loopPhaseBadge.className = `closure-tag ${loop.active ? "ready" : ""}`;
+    loopTicksBadge.textContent = `${loop.ticksRun} tick${loop.ticksRun === 1 ? "" : "s"}`;
+    loopSubtitle.textContent = loop.pausedReason
+      ? `Paused: ${loop.pausedReason}`
+      : "Latent Negotiation → Prompt Evolve → Bounded Settlement / Human Co-Sign → Contract as Memory.";
+
+    const recentFrames = (state.recentFrames || []).slice(0, 6);
+    loopFrameStream.innerHTML = recentFrames
+      .map((f) => {
+        const signers = (f.signatures || []).map((s) => s.actorId).join(", ");
+        const delta = +(f.freeEnergyAfter - f.freeEnergyBefore).toFixed(2);
+        const detail = f.payload?.nftUri
+          ? `${f.payload.x402Ref} · ${f.payload.nftUri}`
+          : f.payload?.title || f.payload?.reason || f.payload?.diagnosis || f.pillar || "signed checkpoint";
+        return `
+          <div class="log-item">
+            <div class="log-head">
+              <span><strong>#${f.seq} ${esc(f.kind)}</strong>${f.pillar ? ` · ${esc(f.pillar)}` : ""}</span>
+              <span>${esc(f.prevHash.slice(0, 8))} → ${esc(f.hash.slice(0, 8))} · F=${f.freeEnergyAfter.toFixed(2)} (${delta >= 0 ? "+" : ""}${delta.toFixed(2)})</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-secondary);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span>${esc(detail)}</span>
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">sigs: ${esc(signers)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    // Blockers list
+    if (!ops.blockers.length) {
+      blockerList.innerHTML = `
+        <div class="blocker-item">
+          <div class="blocker-title" style="color:var(--sage);">No stall blockers detected</div>
+          <p class="blocker-detail">Contracts are consenting, settling, and receiving external counterparty flow.</p>
+        </div>
+      `;
+    } else {
+      blockerList.innerHTML = ops.blockers
+        .map(
+          (b, idx) => `
+            <div class="blocker-item">
+              <div class="blocker-head">
+                <span class="blocker-title">${esc(b.title)}</span>
+                <span class="sev-tag ${esc(b.severity)}">${esc(b.severity)}</span>
+              </div>
+              <p class="blocker-detail">${esc(b.detail)}</p>
+              <div class="blocker-fix"><strong>Unblock path:</strong> ${esc(b.recommendedFix)}</div>
+              <div>
+                <button type="button" class="btn btn-sm prefill-btn" data-idx="${idx}">
+                  Pre-fill Unblock Feedback →
+                </button>
+              </div>
+            </div>
+          `
+        )
+        .join("");
+
+      blockerList.querySelectorAll(".prefill-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const b = ops.blockers[Number(btn.dataset.idx)];
+          if (!b) return;
+          fbCategory.value = b.category || "OFFER_FRICTION";
+          fbSeverity.value = b.severity || "high";
+          fbDiagnosis.value = `${b.title}: ${b.detail}`;
+          fbAction.value = b.recommendedFix;
+          fbDiagnosis.focus();
+          showToast("Pre-filled feedback form from live blocker");
+        });
+      });
+    }
+
+    // Acquisition channels table
+    externalCountLabel.textContent = `${ops.externalParticipants} external participant${ops.externalParticipants === 1 ? "" : "s"}`;
+    channelTbody.innerHTML = ops.channels
+      .map((ch) => {
+        const isAutoSettlement = ch.id === "x402_base";
+        const optionsHtml = CHANNEL_STATUSES.map(
+          ([val, label]) => `<option value="${val}" ${ch.status === val ? "selected" : ""}>${label}</option>`
+        ).join("");
+        return `
+          <tr data-channel-id="${esc(ch.id)}">
+            <td><strong>${esc(ch.name)}</strong></td>
+            <td style="font-size:12px;color:var(--ink-secondary);">${esc(ch.priority)}</td>
+            <td style="font-size:12.5px;color:var(--ink-secondary);">${esc(ch.action)}</td>
+            <td>
+              <select class="ch-status-select" ${isAutoSettlement ? "disabled" : ""}>
+                ${optionsHtml}
+              </select>
+            </td>
+            <td>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <input class="ch-count-input" type="number" min="0" value="${ch.count}" ${isAutoSettlement ? "disabled" : ""} />
+                <span style="font-size:11.5px;color:var(--ink-muted);">${esc(ch.metricLabel)}</span>
+              </div>
+            </td>
+            <td>
+              ${
+                isAutoSettlement
+                  ? `<span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">auto-synced</span>`
+                  : `<button type="button" class="btn btn-sm save-ch-btn">Save</button>`
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    channelTbody.querySelectorAll(".save-ch-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tr = btn.closest("tr");
+        const channelId = tr.dataset.channelId;
+        const status = tr.querySelector(".ch-status-select").value;
+        const count = Number(tr.querySelector(".ch-count-input").value);
+        try {
+          const out = await apiPost("/api/ops/channel", { channelId, status, count });
+          state = out.state;
+          renderAll();
+          showToast(`Updated ${channelId} channel in signed stream`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    // Live connector readiness cards
+    const conn = ops.connectors || {};
+    const connItems = [
+      { name: "LLM Brain", ok: conn.llm?.configured, detail: conn.llm?.configured ? `Active (${conn.llm.provider})` : "Deterministic local · set GEMINI_API_KEY" },
+      { name: "Public URL", ok: conn.publicEndpoint?.configured, detail: conn.publicEndpoint?.url || "Local only (127.0.0.1)" },
+      { name: "Bluesky ATProto", ok: conn.bluesky?.configured, detail: conn.bluesky?.configured ? `Handle: ${conn.bluesky.handle}` : "Set BSKY_HANDLE + BSKY_APP_PASSWORD" },
+      { name: "Moltbook API", ok: conn.moltbook?.configured, detail: conn.moltbook?.configured ? "API key active" : "Register or set MOLTBOOK_API_KEY" },
+      { name: "x402 Base USDC", ok: conn.x402?.configured, detail: conn.x402?.configured ? `PayTo ${conn.x402.payTo.slice(0, 10)}…` : "HTTP 402 active · set BM_PAY_TO_ADDRESS" }
+    ];
+    connectorStrip.innerHTML = connItems
+      .map(
+        (c) => `
+          <div class="stage-card">
+            <div class="stage-top">
+              <span class="stage-status ${c.ok ? "complete" : "stalled"}">${c.ok ? "READY" : "NEEDS SETUP"}</span>
+            </div>
+            <div class="stage-name">${esc(c.name)}</div>
+            <div class="stage-detail">${esc(c.detail)}</div>
+          </div>
+        `
+      )
+      .join("");
+
+    // Authorized outbound campaigns
+    const campaigns = ops.campaigns || [];
+    campaignList.innerHTML = campaigns
+      .map(
+        (c) => `
+          <div class="fb-entry" data-camp-id="${esc(c.id)}">
+            <div class="fb-head">
+              <span><strong>${esc(c.title)}</strong> · ${esc(c.channel.toUpperCase())} · ${esc(c.audience)}</span>
+              <span>${c.publishedAt ? `PUBLISHED (${esc(c.publishedRef)})` : c.authorized ? "AUTHORIZED · READY TO PUBLISH" : "UNAUTHORIZED DRAFT"}</span>
+            </div>
+            <textarea class="textarea-bordered camp-text" style="min-height:72px;">${esc(c.text)}</textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <label class="checkbox-row" style="margin:0;">
+                <input type="checkbox" class="camp-auth" ${c.authorized ? "checked" : ""} />
+                <span>Authorize release of this copy</span>
+              </label>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-sm camp-save-btn">Save Draft</button>
+                <button type="button" class="btn btn-primary btn-sm camp-pub-btn" ${c.authorized ? "" : "disabled"}>Publish to ${esc(c.channel)}</button>
+              </div>
+            </div>
+          </div>
+        `
+      )
+      .join("");
+
+    campaignList.querySelectorAll(".camp-save-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const box = btn.closest("[data-camp-id]");
+        const campaignId = box.dataset.campId;
+        const text = box.querySelector(".camp-text").value;
+        const authorized = box.querySelector(".camp-auth").checked;
+        try {
+          const out = await apiPost("/api/ops/campaign", { campaignId, text, authorized });
+          state = out.state;
+          renderAll();
+          showToast(authorized ? "Campaign saved & authorized" : "Campaign draft saved");
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    campaignList.querySelectorAll(".camp-auth").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const box = chk.closest("[data-camp-id]");
+        box.querySelector(".camp-pub-btn").disabled = !chk.checked;
+      });
+    });
+
+    campaignList.querySelectorAll(".camp-pub-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const box = btn.closest("[data-camp-id]");
+        const campaignId = box.dataset.campId;
+        const text = box.querySelector(".camp-text").value;
+        try {
+          await apiPost("/api/ops/campaign", { campaignId, text, authorized: true });
+          const out = await apiPost("/api/ops/publish", { campaignId, text });
+          state = out.state;
+          renderAll();
+          showToast(`Published live to ${out.publishResult.channel}!`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    // Feedback audit ledger
+    const log = ops.feedbackLog || [];
+    fbCountLabel.textContent = `${log.length} logged`;
+    if (!log.length) {
+      feedbackLog.innerHTML = `<div class="fb-entry" style="color:var(--ink-muted);font-size:13px;">No operator unblocking feedback logged yet. Select a detected blocker above or submit feedback to evolve the latent prompt and push a calibrated offer.</div>`;
+    } else {
+      feedbackLog.innerHTML = log
+        .map(
+          (f) => `
+            <div class="fb-entry ${f.resolved ? "resolved" : ""}">
+              <div class="fb-head">
+                <span>${esc(f.category)} · seq #${f.resultingFrameSeq} · policy v${f.resultingPromptVersion} · ΔF ${f.deltaF >= 0 ? "+" : ""}${f.deltaF.toFixed(2)}</span>
+                <button type="button" class="btn btn-sm resolve-fb-btn" data-id="${esc(f.id)}" data-resolved="${f.resolved ? "true" : "false"}">
+                  ${f.resolved ? "Reopen" : "Mark Resolved"}
+                </button>
+              </div>
+              <p class="fb-diagnosis"><strong>Diagnosis:</strong> ${esc(f.diagnosis)}</p>
+              ${f.unblockAction ? `<p class="fb-action"><strong>Action:</strong> ${esc(f.unblockAction)}</p>` : ""}
+              <ul class="log-changes">
+                ${(f.promptChanges || []).map((c) => `<li>${esc(c)}</li>`).join("")}
+              </ul>
+            </div>
+          `
+        )
+        .join("");
+
+      feedbackLog.querySelectorAll(".resolve-fb-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const feedbackId = btn.dataset.id;
+          const resolved = btn.dataset.resolved !== "true";
+          try {
+            const out = await apiPost("/api/ops/feedback/resolve", { feedbackId, resolved });
+            state = out.state;
+            renderAll();
+            showToast(resolved ? "Marked feedback resolved" : "Reopened feedback item");
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    }
+  }
+
+  feedbackForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const diagnosis = fbDiagnosis.value.trim();
+    if (!diagnosis) return;
+    busy = true;
+    btnSubmitFeedback.disabled = true;
+    try {
+      const out = await apiPost("/api/ops/feedback", {
+        category: fbCategory.value,
+        severity: fbSeverity.value,
+        diagnosis,
+        unblockAction: fbAction.value.trim(),
+        injectNow: fbInject.checked
+      });
+      state = out.state;
+      fbDiagnosis.value = "";
+      fbAction.value = "";
+      renderAll();
+      showToast(
+        out.injected
+          ? `Applied feedback (policy v${state.policy.version}) & injected unblocking cue to Agent Screen`
+          : `Applied feedback (policy v${state.policy.version})`
+      );
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      busy = false;
+      btnSubmitFeedback.disabled = false;
+    }
+  });
+
+  btnOpsLoopToggle.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const isLive = Boolean(state?.loopState?.active);
+      const out = await apiPost(isLive ? "/api/loop/stop" : "/api/loop/start", { intervalMs: 6000 });
+      state = out.state;
+      renderAll();
+      showToast(isLive ? "Loop paused" : "Streaming active-inference & settlement loop");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      busy = false;
+    }
+  });
+
+  btnOpsLoopStep.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const out = await apiPost("/api/loop/tick", { source: "backend-step" });
+      state = out.state;
+      renderAll();
+      showToast(out.settlement ? `Loop mined Settlement #${out.settlement.tokenId}` : `Stepped beat: ${out.phase}`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      busy = false;
+    }
+  });
+
+  btnOpsImprove.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const out = await apiPost("/api/stream/improve", { reason: "backend-ops-prompt-pass" });
+      state = out.state;
+      renderAll();
+      showToast(`Prompt evolved to v${state.policy.version} (F=${state.policy.freeEnergy.toFixed(2)})`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      busy = false;
+    }
+  });
+
+  async function bootstrap() {
+    const res = await fetch("/api/state");
+    state = await res.json();
+    renderAll();
+
+    const ev = new EventSource("/api/events");
+    ev.addEventListener("state", (msg) => {
+      try {
+        const parsed = JSON.parse(msg.data);
+        if (parsed.state) {
+          state = parsed.state;
+          opsLiveDot.classList.remove("offline");
+          renderAll();
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+    ev.onerror = () => {
+      opsLiveDot.classList.add("offline");
+      opsHeaderStatus.textContent = "reconnecting backend stream…";
+    };
+  }
+
+  bootstrap();
+})();

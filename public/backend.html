@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Black Mirror Backend — Progress to Contract &amp; Unblock Feedback</title>
+  <meta name="description" content="Operator backend displaying live progress to contractual settlement, channel readiness, stall diagnostics, and an active feedback loop to unblock an unmoving agent business." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23292420'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23f7f4ee'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/backend.css" />
+</head>
+<body>
+  <div class="ops-shell">
+    <header class="top-bar">
+      <div class="brand-group">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h1 class="brand-title">Black Mirror · Backend</h1>
+          <span id="movement-pill" class="movement-pill UNMOVING">UNMOVING</span>
+        </div>
+        <div class="brand-meta">
+          <span id="ops-live-dot" class="live-indicator" aria-hidden="true"></span>
+          <span id="ops-header-status">loading live progress…</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a href="/" class="btn btn-sm" style="text-decoration:none;">← Agent Screen</a>
+        <button id="btn-ops-loop-toggle" type="button" class="btn btn-primary btn-sm">Stream Loop</button>
+        <button id="btn-ops-loop-step" type="button" class="btn btn-sm">Step Beat</button>
+        <button id="btn-ops-improve" type="button" class="btn btn-sm">Improve Prompt</button>
+      </div>
+    </header>
+
+    <main class="ops-main">
+      <!-- 1. Progress to Contract Funnel -->
+      <section class="ops-panel" aria-label="Progress to Contract">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Progress to Contract</h2>
+            <p class="panel-subtitle" id="ops-hypothesis">
+              Phase 1 commercial closure: Economic intention ⇄ Contractual settlement.
+            </p>
+          </div>
+          <div class="closure-badges">
+            <span id="badge-phase1" class="closure-tag">Phase 1: 0 settled</span>
+            <span id="badge-phase2" class="closure-tag">Phase 2: Staged</span>
+          </div>
+        </div>
+
+        <div class="progress-summary">
+          <div class="progress-meta-row">
+            <span id="progress-percent" class="progress-percent">0%</span>
+            <span id="progress-telemetry" style="font-family:var(--font-mono);font-size:12px;color:var(--ink-secondary);">
+              seq #0 · policy v1 · F=0.44 · 0 mined
+            </span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="stage-list" class="stage-list"></div>
+      </section>
+
+      <!-- 1b. Live Consensus Loop Stream -->
+      <section class="ops-panel" aria-label="Live Consensus Loop Stream">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Live Consensus Loop Stream</h2>
+            <p class="panel-subtitle" id="loop-subtitle">
+              Latent Negotiation → Prompt Evolve → Bounded Settlement / Human Co-Sign → Contract as Memory.
+            </p>
+          </div>
+          <div class="closure-badges">
+            <span id="loop-phase-badge" class="closure-tag">IDLE</span>
+            <span id="loop-ticks-badge" class="closure-tag">0 ticks</span>
+          </div>
+        </div>
+        <div id="loop-frame-stream" class="log-list"></div>
+      </section>
+
+      <!-- 2. Stall Diagnostics & Unblocking Feedback Mechanism -->
+      <section class="ops-two-col" aria-label="Unmoving Business Diagnostics and Feedback">
+        <!-- Left: Detected Blockers -->
+        <div class="ops-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Why Business Is Unmoving</h2>
+              <p class="panel-subtitle">Live bottlenecks detected from stream telemetry &amp; channel counts.</p>
+            </div>
+          </div>
+          <div id="blocker-list" class="blocker-list"></div>
+        </div>
+
+        <!-- Right: Operator Feedback Form wired straight into the stream -->
+        <div class="ops-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Unblock Feedback Mechanism</h2>
+              <p class="panel-subtitle">
+                Every submission signs an <code>OPERATOR_FEEDBACK</code> frame, evolves the latent prompt policy, and optionally injects a lower-friction cue onto the main screen.
+              </p>
+            </div>
+          </div>
+
+          <form id="feedback-form" class="feedback-form">
+            <div class="field-grid">
+              <label class="field-label">
+                Bottleneck Category
+                <select id="fb-category" class="select-bordered">
+                  <option value="OFFER_FRICTION">Offer / Consent Friction</option>
+                  <option value="COLD_START_DISTRIBUTION">Cold-Start Distribution</option>
+                  <option value="PRICING_STAKE_CAP">Pricing &amp; Stake Cap</option>
+                  <option value="FULFILLMENT_VERIFICATION">Fulfillment &amp; Proof</option>
+                  <option value="PROMPT_ALIGNMENT">Latent Prompt Alignment</option>
+                  <option value="COUNTERPARTY_TRUST">Counterparty Trust</option>
+                </select>
+              </label>
+
+              <label class="field-label">
+                Severity
+                <select id="fb-severity" class="select-bordered">
+                  <option value="high">High · Blocking contract</option>
+                  <option value="medium">Medium · Slowing flow</option>
+                  <option value="low">Low · Refinement</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field-label">
+              Diagnosis (What is stalling movement?)
+              <textarea
+                id="fb-diagnosis"
+                class="textarea-bordered"
+                placeholder="e.g., 0 counterparties converting because starter contract stake is too high and ClawHub skill is not yet live."
+                required
+              ></textarea>
+            </label>
+
+            <label class="field-label">
+              Corrective Unblocking Action (injected into latent priors &amp; offer)
+              <textarea
+                id="fb-action"
+                class="textarea-bordered"
+                style="min-height:58px;"
+                placeholder="e.g., Offer a 5 USDC trial audit with 2-hour verification proof via OpenClaw"
+              ></textarea>
+            </label>
+
+            <label class="checkbox-row">
+              <input id="fb-inject" type="checkbox" checked />
+              <span>Evolve latent active-inference prompt and inject a calibrated lower-friction consent cue onto the main Agent Screen immediately.</span>
+            </label>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-muted);">
+                Signs with user-root + live-agent
+              </span>
+              <button id="btn-submit-feedback" type="submit" class="btn btn-primary">
+                Apply Feedback to Stream
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- 3. Distribution & Counterparty Channels -->
+      <section class="ops-panel" aria-label="Distribution Channels">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Acquisition Channels &amp; Counterparty Pipeline</h2>
+            <p class="panel-subtitle">Update real-world channel readiness and counterparty counts to track movement out of cold start.</p>
+          </div>
+          <span id="external-count-label" style="font-family:var(--font-mono);font-size:12px;color:var(--ink-secondary);">
+            0 external participants
+          </span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th>Network</th>
+                <th>Priority</th>
+                <th>Action</th>
+                <th>Status</th>
+                <th>Metric Count</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="channel-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3b. External Connectors & Authorized Marketing Queue -->
+      <section class="ops-panel" aria-label="External Connectors and Authorized Marketing">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Live Connectors &amp; Authorized Outreach Queue</h2>
+            <p class="panel-subtitle">
+              Real outbound marketing requires both explicit release authorization and connected channel credentials. Discovery manifest is live at <code>/.well-known/black-mirror.json</code> and x402 at <code>POST /api/x402/contract-offer</code>.
+            </p>
+          </div>
+          <a href="/.well-known/black-mirror.json" target="_blank" class="btn btn-sm" style="text-decoration:none;">Discovery JSON ↗</a>
+        </div>
+
+        <div id="connector-strip" class="stage-list"></div>
+        <div id="campaign-list" class="log-list"></div>
+      </section>
+
+      <!-- 4. Operator Feedback Ledger -->
+      <section class="ops-panel" aria-label="Feedback Ledger">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Unblocking Feedback Ledger</h2>
+            <p class="panel-subtitle">Auditable history of feedback applied to the consensus stream and resulting prompt evolutions.</p>
+          </div>
+          <span id="fb-count-label" style="font-family:var(--font-mono);font-size:12px;color:var(--ink-muted);">0 logged</span>
+        </div>
+        <div id="feedback-log" class="log-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/backend.js"></script>
+</body>
+</html>

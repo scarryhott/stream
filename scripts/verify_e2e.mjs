@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { verifySignature } from "../src/crypto.mjs";
+import { BlackMirrorStore } from "../src/store.mjs";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bm-verify-"));
+
+try {
+  const store = new BlackMirrorStore(tmpDir);
+  const s0 = store.getPublicState();
+  assert.equal(s0.headSeq, 2, "Genesis should create 2 frames (grant + first injection)");
+  assert.equal(s0.policy.version, 1);
+
+  // 1. User natural inference continues the stream & evolves prompt policy
+  const inf = store.submitUserInference(
+    "Focus on verified research audits under 8 USDC with minimal consent prompts"
+  );
+  assert.equal(inf.policy.version, 2, "Prompt policy should advance to v2");
+  assert.equal(inf.policy.priors.maxPreferredStakeUsdc, 8, "Stake cap should recalibrate to 8 USDC");
+  assert.ok(inf.policy.freeEnergy < s0.policy.freeEnergy, "Free energy should decrease");
+  assert.ok(
+    inf.policy.compiledSystemPrompt.includes("<= 8 USDC"),
+    "Compiled system prompt should reflect 8 USDC calibration"
+  );
+
+  // 2. Consent & Mine settlement #101
+  const c1 = store.submitConsentDecision({
+    decision: "CONSENT",
+    injectionId: store.activeInjection.injectionId
+  });
+  assert.ok(c1.settlement, "CONSENT must mine a verifiable settlement");
+  assert.equal(c1.settlement.tokenId, 101);
+  assert.ok(c1.settlement.proofOfConsentWork.workDigest.startsWith("0x00"));
+  assert.ok(c1.settlement.miningReward.creditUnits > 10);
+  assert.ok(c1.settlement.interoperableRefs.nftUri.startsWith("eip155:8453/erc721/"));
+
+  // 3. Live-agent injection + ADJUST mining #102
+  const inj = store.injectFromLiveAgent({
+    pillar: "FULFILLMENT",
+    title: "Verified audit delivery",
+    summary: "Bilateral hash matched; ready to settle.",
+    stakeUsdc: 7,
+    counterparty: "virtuals-acp-peer",
+    rail: "base-nft",
+    agentMessage: "Live agent verified output hash."
+  });
+  assert.equal(inj.injection.authoredByLiveAgent, true);
+
+  const c2 = store.submitConsentDecision({
+    decision: "ADJUST",
+    note: "Cap at 6 USDC and require 2h SLA",
+    injectionId: inj.injection.injectionId
+  });
+  assert.equal(c2.settlement.tokenId, 102);
+  assert.equal(c2.policy.priors.maxPreferredStakeUsdc, 6);
+
+  // 4. Autonomous in-stream improvement
+  const imp = store.runAutonomousImprovement("test-autonomous-pass");
+  assert.ok(imp.policy.version > c2.policy.version);
+
+  // 5. Verify backend progress-to-contract diagnostics & unmoving-business feedback loop
+  const opsBefore = store.getPublicState().ops;
+  assert.ok(opsBefore.progressPercent >= 40, "Progress should reflect settled contracts");
+  assert.equal(opsBefore.externalParticipants, 0);
+
+  const fb = store.submitOpsFeedback({
+    category: "COLD_START_DISTRIBUTION",
+    severity: "high",
+    diagnosis: "0 external agents connected because starter stake is too high",
+    unblockAction: "Publish ClawHub connector and cap starter trial at 5 USDC",
+    injectNow: true
+  });
+  assert.equal(fb.entry.appliedToStream, true);
+  assert.equal(fb.policy.priors.maxPreferredStakeUsdc, 5, "Feedback should recalibrate starter stake to 5 USDC");
+  assert.ok(fb.injected && fb.injected.title.startsWith("Unblock offer"));
+
+  const chUp = store.updateOpsChannel({ channelId: "clawhub", status: "published", count: 3 });
+  assert.equal(chUp.channel.count, 3);
+  const opsAfter = store.getPublicState().ops;
+  assert.equal(opsAfter.externalParticipants, 3);
+  assert.equal(opsAfter.movementState, "FLOWING", "Settled contracts + external agents should move business to FLOWING");
+  assert.equal(opsAfter.progressPercent, 100);
+
+  store.toggleFeedbackResolved({ feedbackId: fb.entry.id, resolved: true });
+  assert.equal(store.getPublicState().ops.feedbackLog[0].resolved, true);
+
+  // 6. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
+  for (let i = 0; i < store.frames.length; i++) {
+    const f = store.frames[i];
+    if (i > 0) {
+      assert.equal(f.prevHash, store.frames[i - 1].hash, `Broken hash chain at seq #${f.seq}`);
+    }
+    for (const sig of f.signatures) {
+      assert.equal(
+        verifySignature(store.keyring, sig, f.hash),
+        true,
+        `Invalid Ed25519 signature at seq #${f.seq} for ${sig.actorId}`
+      );
+    }
+  }
+
+  // 7. Verify DelegationGrant revocation blocks further autonomous consent
+  store.updateGrant({ revoke: true });
+  assert.throws(
+    () => store.submitConsentDecision({ decision: "CONSENT", injectionId: store.activeInjection.injectionId }),
+    /revoked/i
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        status: "ALL_CHECKS_PASSED",
+        framesVerified: store.frames.length,
+        settlementsMined: store.settlements.length,
+        finalPromptVersion: store.policy.version,
+        finalFreeEnergy: store.policy.freeEnergy,
+        opsMovementState: opsAfter.movementState,
+        opsProgressPercent: opsAfter.progressPercent,
+        firstWorkDigest: c1.settlement.proofOfConsentWork.workDigest
+      },
+      null,
+      2
+    )
+  );
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}

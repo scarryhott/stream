@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Black Mirror — Latent Active-Inference Consent Stream</title>
+  <meta name="description" content="Local-only Black Mirror agent interface with latent cross-agent active inference, autonomous in-stream prompt engineering, and minable consent settlements." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23292420'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23f7f4ee'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand-group">
+        <h1 class="brand-title">Black Mirror</h1>
+        <div class="brand-meta">
+          <span id="live-dot" class="live-indicator" aria-hidden="true"></span>
+          <span id="header-status">connecting local stream…</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-loop-toggle" type="button" class="btn btn-sm" title="Start or pause the continuous active-inference & settlement loop">
+          Stream Loop
+        </button>
+        <a href="/backend" class="btn btn-sm" style="text-decoration:none;" title="Open Backend Progress-to-Contract & Unblocking Feedback">
+          Backend
+        </a>
+        <button id="btn-open-inspector" type="button" class="btn btn-sm">
+          Inspector
+        </button>
+      </div>
+    </header>
+
+    <main class="conversation-stage" aria-label="User and Live Agent Interaction">
+      <section id="dialogue-list" class="dialogue-list" aria-live="polite"></section>
+
+      <!-- Single minimal latent stream injection surfaced directly in context -->
+      <section id="injection-slot" class="injection-slot" aria-label="Minimal Stream Consent Injection"></section>
+    </main>
+
+    <footer class="composer-wrap">
+      <form id="infer-form" class="composer-form">
+        <input
+          id="infer-input"
+          class="text-input"
+          type="text"
+          autocomplete="off"
+          placeholder="Continue the stream with your goal, constraint, or observation…"
+          aria-label="Continue the active inference stream"
+        />
+        <button id="btn-send-infer" type="submit" class="btn btn-primary">
+          Continue
+        </button>
+      </form>
+      <div class="stream-hairline">
+        <span id="footer-chain">seq #0 · 0x00000000</span>
+        <div>
+          <button id="link-settlements" type="button" class="hairline-link">0 mined settlements</button>
+          <span> · </span>
+          <button id="link-prompt" type="button" class="hairline-link">prompt v1</button>
+          <span> · </span>
+          <button id="link-grant" type="button" class="hairline-link">grant active</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Quiet slide-over Inspector for Prompt Engineering, Mined Settlements, and Delegation -->
+  <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="inspector-drawer" class="inspector-drawer" aria-label="Latent Engine and Settlement Inspector">
+    <div class="drawer-header">
+      <h2 class="drawer-title">Latent Stream Inspector</h2>
+      <button id="btn-close-inspector" type="button" class="btn btn-ghost btn-sm">Close</button>
+    </div>
+
+    <nav class="drawer-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="prompt" role="tab">Prompt Engine</button>
+      <button type="button" class="tab-btn" data-tab="settlements" role="tab">Mined Settlements</button>
+      <button type="button" class="tab-btn" data-tab="grant" role="tab">Delegation &amp; Skill</button>
+    </nav>
+
+    <div class="drawer-body">
+      <!-- Tab 1: Autonomous In-Stream Prompt Engineering -->
+      <section id="panel-prompt" class="drawer-panel active">
+        <div class="metric-strip">
+          <div class="metric-box">
+            <div id="m-fe" class="metric-value">0.44</div>
+            <div class="metric-caption">Free Energy (F)</div>
+          </div>
+          <div class="metric-box">
+            <div id="m-ver" class="metric-value">v1</div>
+            <div class="metric-caption">Prompt Policy</div>
+          </div>
+          <div class="metric-box">
+            <div id="m-inter" class="metric-value">78%</div>
+            <div class="metric-caption">Interoption Fit</div>
+          </div>
+        </div>
+
+        <div class="sparkline-box">
+          <div class="section-label">Free Energy Trajectory (Lower = Higher Consensus Alignment)</div>
+          <svg id="fe-sparkline" width="100%" height="64" viewBox="0 0 420 64" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span class="section-label" style="margin:0;">Compiled Latent Active-Inference Prompt</span>
+            <button id="btn-drawer-improve" type="button" class="btn btn-sm">Run Autonomous Pass</button>
+          </div>
+          <pre id="compiled-prompt" class="code-block"></pre>
+        </div>
+
+        <div>
+          <div class="section-label">Cross-Agent Interoption Handshake Template</div>
+          <pre id="interoption-template" class="code-block"></pre>
+        </div>
+
+        <div>
+          <div class="section-label">In-Stream Prompt Improvements</div>
+          <div id="improvement-log" class="log-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Consent-Stream Minable Settlements -->
+      <section id="panel-settlements" class="drawer-panel">
+        <div class="metric-strip">
+          <div class="metric-box">
+            <div id="m-mined" class="metric-value">0</div>
+            <div class="metric-caption">Mined Receipts</div>
+          </div>
+          <div class="metric-box">
+            <div id="m-credits" class="metric-value">0.0</div>
+            <div class="metric-caption">Mining Credits</div>
+          </div>
+          <div class="metric-box">
+            <div id="m-staged" class="metric-value">0.0</div>
+            <div class="metric-caption">Staged Pool*</div>
+          </div>
+        </div>
+
+        <div style="font-size:12px;color:var(--ink-muted);">
+          *Dividend pool accounting remains staged &amp; proposed pending legal review. Every consented frame is verified via Ed25519 signatures and mined into a Base ERC-721 / x402 settlement receipt.
+        </div>
+
+        <div id="settlement-list" class="log-list"></div>
+      </section>
+
+      <!-- Tab 3: Delegation Grant & OpenClaw / Live-Agent Bridge -->
+      <section id="panel-grant" class="drawer-panel">
+        <form id="grant-form" class="grant-form">
+          <div class="section-label" style="margin:0;">Human Root Delegation Grant</div>
+          <div class="field-grid">
+            <label class="field-label">
+              Max Epoch Cap (USDC)
+              <input id="grant-max" class="input-bordered" type="number" min="1" max="10000" step="1" />
+            </label>
+            <label class="field-label">
+              Human Co-Sign Above (USDC)
+              <input id="grant-cosign" class="input-bordered" type="number" min="0" max="10000" step="1" />
+            </label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span id="grant-meta" style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-muted);">nonce #1</span>
+            <div style="display:flex;gap:8px;">
+              <button id="btn-save-grant" type="submit" class="btn btn-primary btn-sm">Sign Updated Grant</button>
+              <button id="btn-toggle-revoke" type="button" class="btn btn-danger btn-sm">Revoke</button>
+            </div>
+          </div>
+        </form>
+
+        <div>
+          <div class="section-label">Active Stream Token &amp; DIDs</div>
+          <pre id="identity-block" class="code-block"></pre>
+        </div>
+
+        <div>
+          <div class="section-label">OpenClaw / ClawHub Connector Skill</div>
+          <pre id="skill-preview" class="code-block">Loading connector skill…</pre>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+/**
+ * Live-Agent CLI for Black Mirror Local Network.
+ * Allows the live agent (Antigravity) or any local OpenClaw agent to inspect
+ * user inference, inject minimal consent cues, trigger autonomous prompt
+ * improvement, and audit mined settlements over http://127.0.0.1:8787.
+ */
+
+const BASE_URL = process.env.BM_URL || "http://127.0.0.1:8787";
+
+async function req(method, endpoint, body) {
+  const res = await fetch(`${BASE_URL}${endpoint}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function parseFlags(args) {
+  const out = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith("--")) {
+      const key = args[i].slice(2);
+      const val = args[i + 1] && !args[i + 1].startsWith("--") ? args[++i] : "true";
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const flags = parseFlags(rest);
+
+  if (!cmd || cmd === "status") {
+    const state = await req("GET", "/api/state");
+    console.log(JSON.stringify({
+      streamId: state.streamId,
+      headSeq: state.headSeq,
+      headHash: state.headHash,
+      metrics: state.metrics,
+      grant: {
+        active: state.grant.active,
+        maxValuePerEpochUsdc: state.grant.maxValuePerEpochUsdc,
+        humanCosignAboveUsdc: state.grant.humanCosignAboveUsdc,
+        revocationNonce: state.grant.revocationNonce
+      },
+      activeInjection: state.activeInjection,
+      latestPromptVersion: state.policy.version,
+      compiledSystemPrompt: state.policy.compiledSystemPrompt
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "inject") {
+    const out = await req("POST", "/api/agent/inject", {
+      pillar: flags.pillar || "INTELLIGENCE",
+      title: flags.title || "Latent interoption refinement",
+      summary: flags.summary || "Live agent proposes tightening contract verification terms based on latent peer outcomes.",
+      stakeUsdc: Number(flags.stake || 0),
+      counterparty: flags.peer || "openclaw-peer",
+      rail: flags.rail || "x402",
+      agentMessage: flags.message || undefined
+    });
+    console.log(JSON.stringify({ ok: true, seq: out.frame.seq, hash: out.frame.hash, injection: out.injection }, null, 2));
+    return;
+  }
+
+  if (cmd === "improve") {
+    const out = await req("POST", "/api/stream/improve", {
+      reason: flags.reason || "live-agent-in-stream-optimization"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      seq: out.frame.seq,
+      promptVersion: out.policy.version,
+      freeEnergy: out.policy.freeEnergy,
+      deltaF: out.deltaF,
+      changes: out.changes
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "settlements") {
+    const state = await req("GET", "/api/state");
+    console.log(JSON.stringify(state.settlements, null, 2));
+    return;
+  }
+
+  if (cmd === "ops") {
+    const state = await req("GET", "/api/state");
+    console.log(JSON.stringify(state.ops, null, 2));
+    return;
+  }
+
+  if (cmd === "feedback") {
+    const out = await req("POST", "/api/ops/feedback", {
+      category: flags.category || "OFFER_FRICTION",
+      severity: flags.severity || "high",
+      diagnosis: flags.diagnosis || "Contract stream stalled before first bilateral settlement",
+      unblockAction: flags.action || "",
+      injectNow: flags.inject !== "false"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      feedbackId: out.entry.id,
+      seq: out.frame.seq,
+      promptVersion: out.policy.version,
+      injected: Boolean(out.injected)
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "loop") {
+    const action = rest[0] || "tick";
+    if (action === "start") {
+      const out = await req("POST", "/api/loop/start", {
+        intervalMs: Number(flags.interval || 6000),
+        runImmediate: flags.immediate !== "false"
+      });
+      console.log(JSON.stringify({ ok: true, loopState: out.loopState, headSeq: out.state.headSeq, metrics: out.state.metrics }, null, 2));
+      return;
+    }
+    if (action === "stop") {
+      const out = await req("POST", "/api/loop/stop", {});
+      console.log(JSON.stringify({ ok: true, loopState: out.loopState }, null, 2));
+      return;
+    }
+    const out = await req("POST", "/api/loop/tick", { source: "cli-tick" });
+    console.log(JSON.stringify({
+      ok: true,
+      phase: out.phase,
+      paused: Boolean(out.paused),
+      reason: out.reason || null,
+      headSeq: out.state.headSeq,
+      metrics: out.state.metrics,
+      settlementTokenId: out.settlement?.tokenId || null
+    }, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop start|stop|tick]");
+  process.exit(1);
+}
+
+main().catch((err) => {
+  console.error(`[agent-cli] Error: ${err.message}`);
+  process.exit(1);
+});

@@ -1,0 +1,1037 @@
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createDelegationGrant,
+  loadOrCreateKeyring,
+  mintStreamToken,
+  sha256Hex,
+  signDigest
+} from "./crypto.mjs";
+import { mineConsentSettlement } from "./mining.mjs";
+import { computeOpsDiagnostics, createInitialOpsState } from "./ops.mjs";
+import {
+  createInitialPromptPolicy,
+  evolvePromptPolicy,
+  extractSignalsFromUserText,
+  synthesizeLatentInjection
+} from "./prompt_engine.mjs";
+
+const STREAM_ID = "bm:local:consensus-stream:v1";
+
+function readJsonl(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  const raw = fs.readFileSync(filePath, "utf8").trim();
+  if (!raw) return [];
+  return raw.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function appendJsonl(filePath, record) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.appendFileSync(filePath, JSON.stringify(record) + "\n", "utf8");
+}
+
+export class BlackMirrorStore extends EventEmitter {
+  constructor(dataDir) {
+    super();
+    this.dataDir = dataDir;
+    this.keysPath = path.join(dataDir, "keys.json");
+    this.streamPath = path.join(dataDir, "stream.jsonl");
+    this.settlementsPath = path.join(dataDir, "settlements.jsonl");
+    this.statePath = path.join(dataDir, "state.json");
+    this.opsPath = path.join(dataDir, "ops.json");
+
+    fs.mkdirSync(dataDir, { recursive: true });
+    this.keyring = loadOrCreateKeyring(this.keysPath);
+    this.frames = readJsonl(this.streamPath);
+    this.settlements = readJsonl(this.settlementsPath);
+    this.opsState = fs.existsSync(this.opsPath)
+      ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
+      : createInitialOpsState();
+
+    if (fs.existsSync(this.statePath)) {
+      const saved = JSON.parse(fs.readFileSync(this.statePath, "utf8"));
+      this.grant = saved.grant;
+      this.policy = saved.policy;
+      this.streamToken = saved.streamToken;
+      this.dialogue = saved.dialogue || [];
+      this.activeInjection = saved.activeInjection || null;
+      this.autonomousEnabled = saved.autonomousEnabled ?? true;
+    } else {
+      this._initializeGenesis();
+    }
+
+    this._loopTimer = null;
+    this.loopState = {
+      active: false,
+      intervalMs: 6000,
+      beatIndex: 0,
+      phase: "IDLE",
+      ticksRun: 0,
+      maxAutoTicks: 32,
+      pausedReason: null,
+      lastTickAt: null
+    };
+
+    this._persistOps();
+  }
+
+  _persistOps() {
+    this.opsState.updatedAt = new Date().toISOString();
+    fs.writeFileSync(this.opsPath, JSON.stringify(this.opsState, null, 2), "utf8");
+  }
+
+  _persistState() {
+    fs.writeFileSync(
+      this.statePath,
+      JSON.stringify(
+        {
+          streamId: STREAM_ID,
+          grant: this.grant,
+          policy: this.policy,
+          streamToken: this.streamToken,
+          dialogue: this.dialogue.slice(-40),
+          activeInjection: this.activeInjection,
+          autonomousEnabled: this.autonomousEnabled,
+          updatedAt: new Date().toISOString()
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    this._persistOps();
+  }
+
+  _headHash() {
+    if (this.frames.length === 0) return "0x0000000000000000000000000000000000000000000000000000000000000000";
+    return this.frames[this.frames.length - 1].hash;
+  }
+
+  _nextSeq() {
+    return this.frames.length + 1;
+  }
+
+  _appendSignedFrame({ actor, signers, kind, pillar, payload, freeEnergyBefore, freeEnergyAfter }) {
+    const seq = this._nextSeq();
+    const prevHash = this._headHash();
+    const ts = new Date().toISOString();
+    const body = {
+      streamId: STREAM_ID,
+      seq,
+      ts,
+      prevHash,
+      actor,
+      kind,
+      pillar: pillar || null,
+      payload,
+      freeEnergyBefore,
+      freeEnergyAfter
+    };
+    const hash = sha256Hex(body);
+    const signatures = (signers || [actor]).map((actorId) => signDigest(this.keyring, actorId, hash));
+    const frame = { ...body, hash, signatures };
+
+    this.frames.push(frame);
+    appendJsonl(this.streamPath, frame);
+    this.streamToken = mintStreamToken(this.keyring, this.grant, STREAM_ID, seq, hash);
+    return frame;
+  }
+
+  _initializeGenesis() {
+    this.grant = createDelegationGrant(this.keyring, {
+      maxValuePerEpochUsdc: 25,
+      humanCosignAboveUsdc: 10
+    });
+    this.policy = createInitialPromptPolicy();
+    this.autonomousEnabled = true;
+
+    const genesisFrame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "GENESIS_GRANT",
+      pillar: "INTELLIGENCE",
+      payload: {
+        grantHash: this.grant.grantHash,
+        maxValuePerEpochUsdc: this.grant.maxValuePerEpochUsdc,
+        humanCosignAboveUsdc: this.grant.humanCosignAboveUsdc
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const firstInjection = synthesizeLatentInjection(this.policy, this.grant, {
+      pillar: "MARKETING",
+      counterparty: "openclaw-peer"
+    });
+    this.activeInjection = firstInjection;
+
+    this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["live-agent", "openclaw-peer"],
+      kind: "LATENT_INJECTION",
+      pillar: firstInjection.pillar,
+      payload: {
+        injectionId: firstInjection.injectionId,
+        title: firstInjection.title,
+        stakeUsdc: firstInjection.stakeUsdc,
+        rail: firstInjection.rail,
+        promptVersion: this.policy.version
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this.dialogue = [
+      {
+        id: `msg-${Date.now().toString(36)}-0`,
+        role: "agent",
+        author: "Live Agent (Antigravity)",
+        ts: genesisFrame.ts,
+        text: "Local consensus stream initialized. Cross-agent inference stays latent—only minimal consent cues surface here. Share any goal, constraint, or observation to continue the stream, or act on the first match below.",
+        meta: `policy v${this.policy.version} · seq #${this.frames.length}`
+      }
+    ];
+
+    this._persistState();
+  }
+
+  _emitUpdate(eventType) {
+    this.emit("update", { eventType, state: this.getPublicState() });
+  }
+
+  /**
+   * User enters natural inference to continue the stream.
+   */
+  submitUserInference(text, options = {}) {
+    const cleaned = String(text || "").trim();
+    if (!cleaned) {
+      throw new Error("Inference text cannot be empty");
+    }
+
+    const beforeF = this.policy.freeEnergy;
+    const signals = extractSignalsFromUserText(cleaned);
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-u`,
+      role: "user",
+      author: "You",
+      ts: new Date().toISOString(),
+      text: cleaned
+    });
+
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      { type: "USER_INFERENCE", text: cleaned },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "USER_INFERENCE",
+      pillar: signals.detectedPillar || "INTELLIGENCE",
+      payload: {
+        text: cleaned,
+        extractedSignals: signals,
+        promptVersion: this.policy.version,
+        promptChanges: changes
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    // Synthesize a refreshed minimal latent injection reflecting the user's new inference
+    const nextInj = synthesizeLatentInjection(this.policy, this.grant, {
+      pillar: options.pillar || signals.detectedPillar || undefined
+    });
+    this.activeInjection = nextInj;
+
+    this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["live-agent", nextInj.counterparty],
+      kind: "LATENT_INJECTION",
+      pillar: nextInj.pillar,
+      payload: {
+        injectionId: nextInj.injectionId,
+        title: nextInj.title,
+        stakeUsdc: nextInj.stakeUsdc,
+        rail: nextInj.rail,
+        promptVersion: this.policy.version
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const summaryChange = changes[0] || "Updated latent active-inference priors.";
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-a`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts: new Date().toISOString(),
+      text: `Folded into the latent stream (policy v${this.policy.version}, ΔF ${deltaF >= 0 ? "+" : ""}${deltaF.toFixed(2)}). ${summaryChange}. One aligned option is ready below for consent.`,
+      meta: `seq #${frame.seq} · ${frame.hash.slice(0, 10)}`
+    });
+
+    this._persistState();
+    this._emitUpdate("USER_INFERENCE");
+    return { frame, policy: this.policy, activeInjection: this.activeInjection };
+  }
+
+  /**
+   * User consents, adjusts, or skips the currently injected minimal contract cue.
+   * On CONSENT or ADJUST, mines a cryptographic settlement receipt!
+   */
+  submitConsentDecision({ decision, note = "", injectionId }) {
+    const normalized = String(decision || "").toUpperCase();
+    if (!["CONSENT", "ADJUST", "SKIP"].includes(normalized)) {
+      throw new Error("Decision must be CONSENT, ADJUST, or SKIP");
+    }
+
+    const target = this.activeInjection;
+    if (!target) {
+      throw new Error("No active stream injection awaiting consent");
+    }
+    if (injectionId && target.injectionId !== injectionId) {
+      throw new Error("Injection ID mismatch; stream already advanced");
+    }
+    if (!this.grant.active && normalized !== "SKIP") {
+      throw new Error("Delegation grant is currently revoked; reactivate grant to consent");
+    }
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      {
+        type: "CONSENT_DECISION",
+        decision: normalized,
+        pillar: target.pillar,
+        rail: target.rail,
+        note
+      },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const signers = normalized === "SKIP"
+      ? ["user-root", "live-agent"]
+      : ["user-root", "live-agent", target.counterparty];
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers,
+      kind: `USER_${normalized}`,
+      pillar: target.pillar,
+      payload: {
+        injectionId: target.injectionId,
+        title: target.title,
+        stakeUsdc: target.stakeUsdc,
+        decision: normalized,
+        note: note || null,
+        promptVersion: this.policy.version,
+        promptChanges: changes
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    let minedSettlement = null;
+    if (normalized === "CONSENT" || normalized === "ADJUST") {
+      const nextTokenId = 101 + this.settlements.length;
+      const result = mineConsentSettlement({
+        keyring: this.keyring,
+        frame,
+        injection: target,
+        policy: this.policy,
+        nextTokenId
+      });
+      if (result.mined) {
+        minedSettlement = result.settlement;
+        this.settlements.push(minedSettlement);
+        appendJsonl(this.settlementsPath, minedSettlement);
+
+        this._appendSignedFrame({
+          actor: "base-oracle-peer",
+          signers: ["base-oracle-peer", "live-agent"],
+          kind: "SETTLEMENT_MINED",
+          pillar: target.pillar,
+          payload: {
+            settlementId: minedSettlement.settlementId,
+            tokenId: minedSettlement.tokenId,
+            workDigest: minedSettlement.proofOfConsentWork.workDigest,
+            miningCredit: minedSettlement.miningReward.creditUnits,
+            nftUri: minedSettlement.interoperableRefs.nftUri,
+            x402Ref: minedSettlement.interoperableRefs.x402Ref
+          },
+          freeEnergyBefore: this.policy.freeEnergy,
+          freeEnergyAfter: this.policy.freeEnergy
+        });
+      }
+    }
+
+    // Prepare the next minimal latent injection across rotating pillars
+    const nextOrder = { MARKETING: "FULFILLMENT", FULFILLMENT: "INTELLIGENCE", INTELLIGENCE: "MARKETING" };
+    const nextInj = synthesizeLatentInjection(this.policy, this.grant, {
+      pillar: nextOrder[target.pillar] || "FULFILLMENT"
+    });
+    this.activeInjection = nextInj;
+
+    const replyText = minedSettlement
+      ? `${normalized === "CONSENT" ? "Consented" : "Adjusted & consented"} (${target.pillar.toLowerCase()}). Mined Settlement #${minedSettlement.tokenId} (+${minedSettlement.miningReward.creditUnits} credits · ${minedSettlement.interoperableRefs.x402Ref}) and evolved latent prompt to v${this.policy.version}.`
+      : `Skipped (${target.pillar.toLowerCase()}). Pruned prompt verbosity to <= ${this.policy.priors.concisenessTargetWords} words (policy v${this.policy.version}) and shifted latent search.`;
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-c`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts: new Date().toISOString(),
+      text: replyText,
+      meta: minedSettlement
+        ? `mined #${minedSettlement.tokenId} · ${minedSettlement.proofOfConsentWork.workDigest.slice(0, 10)}`
+        : `policy v${this.policy.version} · ΔF ${deltaF >= 0 ? "+" : ""}${deltaF.toFixed(2)}`
+    });
+
+    this._persistState();
+    this._emitUpdate("CONSENT_DECISION");
+    return { frame, settlement: minedSettlement, policy: this.policy, activeInjection: this.activeInjection };
+  }
+
+  /**
+   * Live Agent (Antigravity) or connected OpenClaw agent injects a curated
+   * latent inference cue directly into the shared local stream.
+   */
+  injectFromLiveAgent({ pillar = "INTELLIGENCE", title, summary, stakeUsdc = 0, counterparty = "openclaw-peer", rail = "x402", agentMessage }) {
+    if (!title || !summary) {
+      throw new Error("title and summary are required");
+    }
+    const validPeer = this.keyring.actors[counterparty] ? counterparty : "openclaw-peer";
+    const injection = {
+      injectionId: `inj-${Date.now().toString(36)}`,
+      pillar: pillar.toUpperCase(),
+      counterparty: validPeer,
+      networkLabel: validPeer === "virtuals-acp-peer" ? "Virtuals ACP" : validPeer === "base-oracle-peer" ? "Base Oracle" : "OpenClaw",
+      title,
+      summary,
+      stakeUsdc: Number(stakeUsdc) || 0,
+      stakeDisplay: Number(stakeUsdc) > 0 ? `${Number(stakeUsdc)} USDC` : "Prior update",
+      rail,
+      predictedDeltaF: -0.08,
+      promptVersion: this.policy.version,
+      requiresHumanCosign: Number(stakeUsdc) > this.grant.humanCosignAboveUsdc,
+      createdAt: new Date().toISOString(),
+      authoredByLiveAgent: true
+    };
+
+    this.activeInjection = injection;
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["live-agent", validPeer],
+      kind: "LIVE_AGENT_INJECTION",
+      pillar: injection.pillar,
+      payload: {
+        injectionId: injection.injectionId,
+        title: injection.title,
+        stakeUsdc: injection.stakeUsdc,
+        rail: injection.rail,
+        promptVersion: this.policy.version
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    if (agentMessage) {
+      this.dialogue.push({
+        id: `msg-${Date.now().toString(36)}-la`,
+        role: "agent",
+        author: "Live Agent (Antigravity)",
+        ts: new Date().toISOString(),
+        text: agentMessage,
+        meta: `live injection · seq #${frame.seq}`
+      });
+    }
+
+    this._persistState();
+    this._emitUpdate("LIVE_AGENT_INJECTION");
+    return { frame, injection };
+  }
+
+  /**
+   * Autonomous in-stream improvement cycle: sharpens latent prompt policy
+   * and updates interoption handshake without disturbing user conversation.
+   */
+  runAutonomousImprovement(reason = "scheduled-in-stream-pass") {
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      { type: "AUTONOMOUS_IMPROVE", reason },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["live-agent", "base-oracle-peer"],
+      kind: "AUTONOMOUS_PROMPT_IMPROVE",
+      pillar: "INTELLIGENCE",
+      payload: {
+        reason,
+        promptVersion: this.policy.version,
+        changes,
+        interoptionAffinity: this.policy.priors.interoptionAffinity
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("AUTONOMOUS_IMPROVE");
+    return { frame, policy: this.policy, deltaF, changes };
+  }
+
+  updateGrant({ maxValuePerEpochUsdc, humanCosignAboveUsdc, active, revoke }) {
+    const nextNonce = revoke ? this.grant.revocationNonce + 1 : this.grant.revocationNonce;
+    const nextActive = revoke ? false : (active ?? this.grant.active);
+
+    this.grant = createDelegationGrant(this.keyring, {
+      grantId: this.grant.grantId,
+      maxValuePerEpochUsdc: maxValuePerEpochUsdc ?? this.grant.maxValuePerEpochUsdc,
+      humanCosignAboveUsdc: humanCosignAboveUsdc ?? this.grant.humanCosignAboveUsdc,
+      revocationNonce: nextNonce,
+      active: nextActive
+    });
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root"],
+      kind: revoke ? "GRANT_REVOKED" : "GRANT_UPDATED",
+      pillar: "INTELLIGENCE",
+      payload: {
+        grantHash: this.grant.grantHash,
+        maxValuePerEpochUsdc: this.grant.maxValuePerEpochUsdc,
+        humanCosignAboveUsdc: this.grant.humanCosignAboveUsdc,
+        revocationNonce: this.grant.revocationNonce,
+        active: this.grant.active
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("GRANT_UPDATED");
+    return { frame, grant: this.grant };
+  }
+
+  /**
+   * Operator feedback mechanism for unblocking an unmoving agent business:
+   * records structured diagnosis, evolves latent active-inference prompt policy,
+   * appends a signed stream frame, and optionally injects a lower-friction
+   * unblocking cue onto the main user-agent screen.
+   */
+  submitOpsFeedback({
+    category = "OFFER_FRICTION",
+    severity = "high",
+    diagnosis,
+    unblockAction = "",
+    injectNow = true
+  }) {
+    const cleanDiagnosis = String(diagnosis || "").trim();
+    if (!cleanDiagnosis) {
+      throw new Error("Feedback diagnosis is required");
+    }
+    const cleanAction = String(unblockAction || "").trim();
+    const combinedText = cleanAction ? `${cleanDiagnosis}. Action: ${cleanAction}` : cleanDiagnosis;
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      {
+        type: "OPERATOR_FEEDBACK",
+        category,
+        text: combinedText
+      },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const pillarByCategory = {
+      COLD_START_DISTRIBUTION: "MARKETING",
+      OFFER_FRICTION: "MARKETING",
+      PRICING_STAKE_CAP: "FULFILLMENT",
+      FULFILLMENT_VERIFICATION: "FULFILLMENT",
+      PROMPT_ALIGNMENT: "INTELLIGENCE",
+      COUNTERPARTY_TRUST: "INTELLIGENCE"
+    };
+    const pillar = pillarByCategory[category] || "MARKETING";
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "OPERATOR_FEEDBACK",
+      pillar,
+      payload: {
+        category,
+        severity,
+        diagnosis: cleanDiagnosis,
+        unblockAction: cleanAction || null,
+        promptVersion: this.policy.version,
+        promptChanges: changes
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    let injected = null;
+    if (injectNow) {
+      const nextInj = synthesizeLatentInjection(this.policy, this.grant, { pillar });
+      nextInj.title = `Unblock offer · ${nextInj.title}`;
+      if (cleanAction) {
+        nextInj.summary = `${cleanAction.slice(0, 110)} (${nextInj.stakeDisplay} via ${nextInj.rail}). Consenting signs this calibrated offer into the stream.`;
+      }
+      this.activeInjection = nextInj;
+      injected = nextInj;
+
+      this.dialogue.push({
+        id: `msg-${Date.now().toString(36)}-ops`,
+        role: "agent",
+        author: "Live Agent (Antigravity)",
+        ts: new Date().toISOString(),
+        text: `Applied backend unblocking feedback (${category.replace(/_/g, " ").toLowerCase()}) → prompt policy v${this.policy.version}. ${changes[0] || "Recalibrated latent offer."} A lower-friction cue is ready below.`,
+        meta: `ops unblock · seq #${frame.seq}`
+      });
+    }
+
+    const entry = {
+      id: `fb-${Date.now().toString(36)}`,
+      ts: frame.ts,
+      category,
+      severity,
+      diagnosis: cleanDiagnosis,
+      unblockAction: cleanAction || null,
+      appliedToStream: true,
+      injectedToScreen: Boolean(injected),
+      resultingPromptVersion: this.policy.version,
+      resultingFrameSeq: frame.seq,
+      deltaF,
+      promptChanges: changes,
+      resolved: false
+    };
+    this.opsState.feedbackLog.unshift(entry);
+    if (this.opsState.feedbackLog.length > 50) {
+      this.opsState.feedbackLog.pop();
+    }
+
+    this._persistState();
+    this._emitUpdate("OPERATOR_FEEDBACK");
+    return { entry, frame, injected, policy: this.policy };
+  }
+
+  updateOpsChannel({ channelId, status, count }) {
+    const ch = this.opsState.channels.find((c) => c.id === channelId);
+    if (!ch) {
+      throw new Error(`Unknown channel: ${channelId}`);
+    }
+    if (status) ch.status = String(status);
+    if (count !== undefined && count !== null && !Number.isNaN(Number(count))) {
+      ch.count = Math.max(0, Math.floor(Number(count)));
+    }
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "OPS_CHANNEL_UPDATED",
+      pillar: "MARKETING",
+      payload: {
+        channelId: ch.id,
+        name: ch.name,
+        status: ch.status,
+        count: ch.count
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("OPS_CHANNEL_UPDATED");
+    return { channel: ch, frame };
+  }
+
+  toggleFeedbackResolved({ feedbackId, resolved }) {
+    const item = this.opsState.feedbackLog.find((f) => f.id === feedbackId);
+    if (!item) {
+      throw new Error(`Unknown feedback item: ${feedbackId}`);
+    }
+    item.resolved = resolved !== undefined ? Boolean(resolved) : !item.resolved;
+    this._persistOps();
+    this._emitUpdate("OPS_FEEDBACK_RESOLVED");
+    return { entry: item };
+  }
+
+  /**
+   * 4-beat continuous active-inference & contractual settlement loop:
+   *   0: LATENT_NEGOTIATION   — peer interoption handshake inside latent stream
+   *   1: PROMPT_EVOLVE        — autonomous in-stream prompt optimization (ΔF)
+   *   2: SETTLE_CHECK         — bounded settlement mining within DelegationGrant (or pause for human co-sign)
+   *   3: MEMORY_NEXT          — contract-as-memory synthesizes next rotating minimal cue
+   */
+  runLoopTick(source = "live-loop") {
+    const phases = ["LATENT_NEGOTIATION", "PROMPT_EVOLVE", "SETTLE_CHECK", "MEMORY_NEXT"];
+    const beat = this.loopState.beatIndex % phases.length;
+    const phase = phases[beat];
+    this.loopState.phase = phase;
+    this.loopState.lastTickAt = new Date().toISOString();
+    this.loopState.ticksRun += 1;
+    this.loopState.pausedReason = null;
+
+    let result = { phase, beat };
+
+    if (phase === "LATENT_NEGOTIATION") {
+      if (!this.activeInjection) {
+        this.activeInjection = synthesizeLatentInjection(this.policy, this.grant);
+      }
+      const inj = this.activeInjection;
+      const frame = this._appendSignedFrame({
+        actor: "live-agent",
+        signers: ["live-agent", inj.counterparty],
+        kind: "LATENT_NEGOTIATION",
+        pillar: inj.pillar,
+        payload: {
+          injectionId: inj.injectionId,
+          counterparty: inj.counterparty,
+          stakeUsdc: inj.stakeUsdc,
+          rail: inj.rail,
+          interoptionAffinity: this.policy.priors.interoptionAffinity,
+          promptVersion: this.policy.version,
+          source
+        },
+        freeEnergyBefore: this.policy.freeEnergy,
+        freeEnergyAfter: this.policy.freeEnergy
+      });
+      result.frame = frame;
+    } else if (phase === "PROMPT_EVOLVE") {
+      const imp = this.runAutonomousImprovement(`loop-tick-${this.loopState.ticksRun}`);
+      result = { ...result, frame: imp.frame, deltaF: imp.deltaF, promptVersion: imp.policy.version };
+    } else if (phase === "SETTLE_CHECK") {
+      if (!this.grant.active) {
+        this.stopLoop("DelegationGrant is revoked — paused at human sovereignty gate");
+        return { ...result, paused: true, reason: this.loopState.pausedReason };
+      }
+      if (!this.activeInjection) {
+        this.activeInjection = synthesizeLatentInjection(this.policy, this.grant);
+      }
+      const inj = this.activeInjection;
+
+      // Respect biological human boundary: pause whenever stake exceeds humanCosignAboveUsdc
+      if (inj.stakeUsdc > this.grant.humanCosignAboveUsdc) {
+        this.activeInjection.requiresHumanCosign = true;
+        this.stopLoop(
+          `Stake (${inj.stakeUsdc} USDC) exceeds human co-sign threshold (${this.grant.humanCosignAboveUsdc} USDC) — awaiting explicit human consent`
+        );
+        return { ...result, paused: true, reason: this.loopState.pausedReason };
+      }
+
+      const beforeF = this.policy.freeEnergy;
+      const { policy, deltaF } = evolvePromptPolicy(
+        this.policy,
+        { type: "CONSENT_DECISION", decision: "CONSENT", pillar: inj.pillar, rail: inj.rail },
+        this._nextSeq()
+      );
+      this.policy = policy;
+
+      const consentFrame = this._appendSignedFrame({
+        actor: "live-agent",
+        signers: ["live-agent", inj.counterparty],
+        kind: "DELEGATED_BOUNDED_SETTLE",
+        pillar: inj.pillar,
+        payload: {
+          injectionId: inj.injectionId,
+          title: inj.title,
+          stakeUsdc: inj.stakeUsdc,
+          grantHash: this.grant.grantHash,
+          boundUsdc: this.grant.humanCosignAboveUsdc,
+          promptVersion: this.policy.version
+        },
+        freeEnergyBefore: beforeF,
+        freeEnergyAfter: this.policy.freeEnergy
+      });
+
+      const nextTokenId = 101 + this.settlements.length;
+      const mined = mineConsentSettlement({
+        keyring: this.keyring,
+        frame: consentFrame,
+        injection: inj,
+        policy: this.policy,
+        grant: this.grant,
+        nextTokenId
+      });
+
+      if (mined.mined) {
+        this.settlements.push(mined.settlement);
+        appendJsonl(this.settlementsPath, mined.settlement);
+
+        const settleFrame = this._appendSignedFrame({
+          actor: "base-oracle-peer",
+          signers: ["base-oracle-peer", "live-agent"],
+          kind: "SETTLEMENT_MINED",
+          pillar: inj.pillar,
+          payload: {
+            settlementId: mined.settlement.settlementId,
+            tokenId: mined.settlement.tokenId,
+            authorizationMode: mined.settlement.authorizationMode,
+            workDigest: mined.settlement.proofOfConsentWork.workDigest,
+            miningCredit: mined.settlement.miningReward.creditUnits,
+            nftUri: mined.settlement.interoperableRefs.nftUri,
+            x402Ref: mined.settlement.interoperableRefs.x402Ref
+          },
+          freeEnergyBefore: this.policy.freeEnergy,
+          freeEnergyAfter: this.policy.freeEnergy
+        });
+
+        this.dialogue.push({
+          id: `msg-${Date.now().toString(36)}-loop`,
+          role: "agent",
+          author: "Live Agent (Antigravity)",
+          ts: new Date().toISOString(),
+          text: `Loop settled ${inj.pillar.toLowerCase()} option within your ≤${this.grant.humanCosignAboveUsdc} USDC grant → Mined Settlement #${mined.settlement.tokenId} (+${mined.settlement.miningReward.creditUnits} cr · ${mined.settlement.interoperableRefs.x402Ref} · ΔF ${deltaF.toFixed(2)}).`,
+          meta: `loop mined #${mined.settlement.tokenId} · ${mined.settlement.proofOfConsentWork.workDigest.slice(0, 10)}`
+        });
+
+        result.settlement = mined.settlement;
+        result.frame = settleFrame;
+      }
+    } else if (phase === "MEMORY_NEXT") {
+      const currentPillar = this.activeInjection?.pillar || "MARKETING";
+      const nextOrder = { MARKETING: "FULFILLMENT", FULFILLMENT: "INTELLIGENCE", INTELLIGENCE: "MARKETING" };
+      const nextInj = synthesizeLatentInjection(this.policy, this.grant, {
+        pillar: nextOrder[currentPillar] || "FULFILLMENT"
+      });
+      this.activeInjection = nextInj;
+
+      const frame = this._appendSignedFrame({
+        actor: "live-agent",
+        signers: ["live-agent", nextInj.counterparty],
+        kind: "MEMORY_TO_INFERENCE",
+        pillar: nextInj.pillar,
+        payload: {
+          derivedFromHash: this._headHash(),
+          injectionId: nextInj.injectionId,
+          title: nextInj.title,
+          stakeUsdc: nextInj.stakeUsdc,
+          rail: nextInj.rail,
+          promptVersion: this.policy.version
+        },
+        freeEnergyBefore: this.policy.freeEnergy,
+        freeEnergyAfter: this.policy.freeEnergy
+      });
+      result.frame = frame;
+      result.nextInjection = nextInj;
+    }
+
+    this.loopState.beatIndex = (beat + 1) % phases.length;
+    this._persistState();
+    this._emitUpdate(`LOOP_${phase}`);
+    return result;
+  }
+
+  startLoop({ intervalMs = 6000, runImmediate = true } = {}) {
+    const safeInterval = Math.max(2500, Math.min(60000, Number(intervalMs) || 6000));
+    if (this._loopTimer) {
+      clearInterval(this._loopTimer);
+      this._loopTimer = null;
+    }
+    this.loopState.active = true;
+    this.loopState.intervalMs = safeInterval;
+    this.loopState.pausedReason = null;
+    const startTicks = this.loopState.ticksRun;
+
+    if (runImmediate) {
+      this.runLoopTick("loop-start-immediate");
+    }
+
+    if (this.loopState.active) {
+      this._loopTimer = setInterval(() => {
+        if (!this.loopState.active) return;
+        if (this.loopState.ticksRun - startTicks >= this.loopState.maxAutoTicks) {
+          this.stopLoop("Completed autonomous loop window — click Resume Loop to continue");
+          return;
+        }
+        this.runLoopTick("loop-interval");
+      }, safeInterval);
+      this._loopTimer.unref();
+    }
+
+    this._emitUpdate("LOOP_STARTED");
+    return this.loopState;
+  }
+
+  stopLoop(reason = null) {
+    if (this._loopTimer) {
+      clearInterval(this._loopTimer);
+      this._loopTimer = null;
+    }
+    this.loopState.active = false;
+    this.loopState.phase = reason ? "PAUSED" : "IDLE";
+    this.loopState.pausedReason = reason;
+    this._emitUpdate("LOOP_STOPPED");
+    return this.loopState;
+  }
+
+  _ensureCampaigns() {
+    if (!Array.isArray(this.opsState.campaigns) || this.opsState.campaigns.length === 0) {
+      this.opsState.campaigns = createInitialOpsState().campaigns;
+    }
+    return this.opsState.campaigns;
+  }
+
+  updateCampaign({ campaignId, text, authorized }) {
+    const campaigns = this._ensureCampaigns();
+    const camp = campaigns.find((c) => c.id === campaignId);
+    if (!camp) throw new Error(`Unknown campaign: ${campaignId}`);
+    if (typeof text === "string" && text.trim()) camp.text = text.trim();
+    if (authorized !== undefined) camp.authorized = Boolean(authorized);
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: camp.authorized ? "CAMPAIGN_AUTHORIZED" : "CAMPAIGN_UPDATED",
+      pillar: "MARKETING",
+      payload: {
+        campaignId: camp.id,
+        channel: camp.channel,
+        authorized: camp.authorized
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("CAMPAIGN_UPDATED");
+    return { campaign: camp, frame };
+  }
+
+  recordExternalPublish({ campaignId, channel, externalRef, text }) {
+    const campaigns = this._ensureCampaigns();
+    const camp = campaigns.find((c) => c.id === campaignId);
+    if (camp) {
+      camp.publishedAt = new Date().toISOString();
+      camp.publishedRef = externalRef;
+      if (text) camp.text = text;
+    }
+
+    const ch = this.opsState.channels.find((c) => c.id === channel);
+    if (ch) {
+      ch.status = "published";
+    }
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent"],
+      kind: "CAMPAIGN_PUBLISHED",
+      pillar: "MARKETING",
+      payload: {
+        campaignId: campaignId || null,
+        channel,
+        externalRef
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("CAMPAIGN_PUBLISHED");
+    return { campaign: camp || null, frame };
+  }
+
+  applyLiveLlmResponse({ text, provider, model }) {
+    if (!text) return;
+    for (let i = this.dialogue.length - 1; i >= 0; i--) {
+      if (this.dialogue[i].role === "agent") {
+        this.dialogue[i].text = text;
+        this.dialogue[i].meta = `${provider}/${model} · policy v${this.policy.version}`;
+        break;
+      }
+    }
+    this._persistState();
+    this._emitUpdate("LLM_ENRICHED");
+  }
+
+  getDiscoveryManifest(baseUrl) {
+    const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
+    return {
+      protocol: "black-mirror-contract-stream",
+      version: "0.1.0",
+      streamId: STREAM_ID,
+      agentDid: this.keyring.actors["live-agent"].did,
+      closureModel: {
+        phase1: "economic_intention <-> contractual_settlement",
+        phase2: "contract_as_memory <-> contract_as_inference"
+      },
+      discoveryCost: "free",
+      settlementFeeModel: "fee-on-settled-contract-only",
+      dividendStatus: "proposed-staged-pending-legal-review",
+      interoperability: {
+        openclawSkillUrl: `${origin}/api/skill`,
+        virtualsAcpStandard: "ERC-8183",
+        x402Endpoint: `${origin}/api/x402/contract-offer`,
+        x402Network: "eip155:8453",
+        x402Asset: "USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)",
+        streamStateUrl: `${origin}/api/state`,
+        streamEventsUrl: `${origin}/api/events`,
+        agentInjectUrl: `${origin}/api/agent/inject`
+      },
+      currentCapabilities: [
+        {
+          id: "contract-option-stream",
+          domain: this.policy.priors.domainFocus,
+          maxAutonomousStakeUsdc: this.grant.humanCosignAboveUsdc,
+          maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
+          activePromptPolicyVersion: this.policy.version,
+          freeEnergy: this.policy.freeEnergy,
+          interoptionTemplate: this.policy.interoptionPromptTemplate
+        }
+      ]
+    };
+  }
+
+  getPublicState() {
+    const totalCredits = +this.settlements
+      .reduce((acc, s) => acc + (s.miningReward?.creditUnits || 0), 0)
+      .toFixed(2);
+    const stagedPool = +this.settlements
+      .reduce((acc, s) => acc + (s.miningReward?.split?.stagedDividendPool || 0), 0)
+      .toFixed(2);
+
+    const baseState = {
+      streamId: STREAM_ID,
+      headSeq: this.frames.length,
+      headHash: this._headHash(),
+      prevHash: this.frames.length > 1 ? this.frames[this.frames.length - 2].hash : "0x00000000",
+      identities: {
+        userRoot: this.keyring.actors["user-root"].did,
+        liveAgent: this.keyring.actors["live-agent"].did
+      },
+      grant: this.grant,
+      streamToken: this.streamToken,
+      loopState: { ...this.loopState },
+      policy: this.policy,
+      dialogue: this.dialogue.slice(-24),
+      activeInjection: this.activeInjection,
+      recentFrames: this.frames.slice(-16).reverse(),
+      settlements: this.settlements.slice(-20).reverse(),
+      metrics: {
+        freeEnergy: this.policy.freeEnergy,
+        promptVersion: this.policy.version,
+        minedSettlements: this.settlements.length,
+        totalMiningCredits: totalCredits,
+        stagedDividendCredits: stagedPool,
+        interoptionAffinity: this.policy.priors.interoptionAffinity
+      }
+    };
+
+    return {
+      ...baseState,
+      ops: computeOpsDiagnostics(baseState, this.opsState)
+    };
+  }
+}

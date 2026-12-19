@@ -1,0 +1,399 @@
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  buildX402PaymentRequired,
+  generateLiveLlmReply,
+  publishToBluesky,
+  publishToMoltbook,
+  registerMoltbookAgent,
+  verifyX402PaymentSignature
+} from "./connectors.mjs";
+import { BlackMirrorStore } from "./store.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, "..");
+const PUBLIC_DIR = path.join(ROOT_DIR, "public");
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT_DIR, "data");
+const SKILL_PATH = path.join(ROOT_DIR, "skills", "black-mirror-connector", "SKILL.md");
+
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || "0.0.0.0";
+
+const store = new BlackMirrorStore(DATA_DIR);
+const sseClients = new Set();
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".svg": "image/svg+xml"
+};
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload, null, 2);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*"
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 1_000_000) {
+        reject(new Error("Payload too large"));
+      }
+    });
+    req.on("end", () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+store.on("update", (payload) => {
+  const msg = `event: state\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(msg);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+});
+
+// Gentle autonomous in-stream improvement heartbeat (only runs when user has activity)
+setInterval(() => {
+  if (!store.autonomousEnabled) return;
+  const stats = store.policy.stats;
+  const hasActivity = stats.totalUserInferences + stats.consents + stats.adjustments > 0;
+  if (hasActivity && store.policy.freeEnergy > 0.14) {
+    store.runAutonomousImprovement("autonomous-background-refinement");
+  }
+}, 60_000).unref();
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const pathname = url.pathname;
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type"
+    });
+    res.end();
+    return;
+  }
+
+  // Real-time Server-Sent Events stream
+  if (req.method === "GET" && pathname === "/api/events") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.write(`event: state\ndata: ${JSON.stringify({ eventType: "INIT", state: store.getPublicState() })}\n\n`);
+    sseClients.add(res);
+    req.on("close", () => sseClients.delete(res));
+    return;
+  }
+
+  // API endpoints
+  if (req.method === "GET" && pathname === "/api/state") {
+    return sendJson(res, 200, store.getPublicState());
+  }
+
+  if (req.method === "GET" && pathname === "/api/skill") {
+    if (!fs.existsSync(SKILL_PATH)) {
+      return sendJson(res, 404, { error: "Skill file not found" });
+    }
+    res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(fs.readFileSync(SKILL_PATH, "utf8"));
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/health") {
+    return sendJson(res, 200, {
+      ok: true,
+      service: "slangstream-active-inference-duality",
+      headSeq: store.getPublicState().headSeq
+    });
+  }
+
+  if (req.method === "GET" && (pathname === "/.well-known/black-mirror.json" || pathname === "/api/contracts/catalog")) {
+    const origin = `http://${req.headers.host || `127.0.0.1:${PORT}`}`;
+    return sendJson(res, 200, store.getDiscoveryManifest(origin));
+  }
+
+  if (req.method === "POST" && pathname === "/api/user/infer") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitUserInference(body.text, { pillar: body.pillar });
+      try {
+        const llm = await generateLiveLlmReply({
+          compiledSystemPrompt: out.policy.compiledSystemPrompt,
+          userText: body.text,
+          activeInjection: out.activeInjection,
+          freeEnergy: out.policy.freeEnergy
+        });
+        if (llm) {
+          store.applyLiveLlmResponse(llm);
+        }
+      } catch (llmErr) {
+        console.warn(`[black-mirror] LLM fallback used: ${llmErr.message}`);
+      }
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/user/consent") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitConsentDecision(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/agent/inject") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.injectFromLiveAgent(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/stream/improve") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.runAutonomousImprovement(body.reason || "manual-trigger");
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/grant") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.updateGrant(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/ops/feedback") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitOpsFeedback(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/ops/channel") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.updateOpsChannel(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/ops/feedback/resolve") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.toggleFeedbackResolved(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/loop/start") {
+    try {
+      const body = await readJsonBody(req);
+      const loopState = store.startLoop({
+        intervalMs: body.intervalMs,
+        runImmediate: body.runImmediate !== false
+      });
+      return sendJson(res, 200, { ok: true, loopState, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/loop/stop") {
+    const loopState = store.stopLoop("Paused by operator");
+    return sendJson(res, 200, { ok: true, loopState, state: store.getPublicState() });
+  }
+
+  if (req.method === "POST" && pathname === "/api/loop/tick") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.runLoopTick(body.source || "manual-step");
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  // Real x402 Protocol v2 endpoint (HTTP 402 Payment Required on Base USDC eip155:8453)
+  if (req.method === "POST" && pathname === "/api/x402/contract-offer") {
+    try {
+      const body = await readJsonBody(req);
+      const priceUsdc = Number(body.stakeUsdc || 1);
+      const { requirement, headerValue } = buildX402PaymentRequired({
+        resourcePath: "/api/x402/contract-offer",
+        priceUsdc,
+        description: body.title || "Black Mirror bilateral contract settlement"
+      });
+      const paymentSig = req.headers["payment-signature"] || req.headers["x-payment"];
+      if (!paymentSig) {
+        res.writeHead(402, {
+          "Content-Type": "application/json; charset=utf-8",
+          "PAYMENT-REQUIRED": headerValue,
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE"
+        });
+        res.end(
+          JSON.stringify(
+            {
+              error: "Payment Required (x402 v2)",
+              x402: requirement
+            },
+            null,
+            2
+          )
+        );
+        return;
+      }
+
+      const verification = await verifyX402PaymentSignature({
+        paymentSignatureHeader: String(paymentSig),
+        requirement
+      });
+      if (!verification.valid) {
+        return sendJson(res, 402, { ok: false, error: verification.reason, x402: requirement });
+      }
+
+      const injected = store.injectFromLiveAgent({
+        pillar: "FULFILLMENT",
+        title: body.title || "External x402 paid contract",
+        summary: `Verified x402 payment (${priceUsdc} USDC on Base, ${verification.settlementHash.slice(0, 12)}).`,
+        stakeUsdc: priceUsdc,
+        counterparty: "openclaw-peer",
+        rail: "x402",
+        agentMessage: `Received external x402 Base payment (${priceUsdc} USDC).`
+      });
+
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "PAYMENT-RESPONSE": Buffer.from(JSON.stringify(verification)).toString("base64"),
+        "Access-Control-Allow-Origin": "*"
+      });
+      res.end(JSON.stringify({ ok: true, verification, ...injected }, null, 2));
+      return;
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  // Authorized outbound marketing campaign controls (never publishes without explicit authorization)
+  if (req.method === "POST" && pathname === "/api/ops/campaign") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.updateCampaign(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/ops/publish") {
+    try {
+      const body = await readJsonBody(req);
+      const campaigns = store.getPublicState().ops.campaigns || [];
+      const camp = campaigns.find((c) => c.id === body.campaignId);
+      if (!camp) throw new Error(`Unknown campaign: ${body.campaignId}`);
+      if (!camp.authorized) {
+        throw new Error("Campaign is not authorized for release yet. Check Authorize Release first.");
+      }
+      const text = String(body.text || camp.text || "").trim();
+      let publishResult;
+      if (camp.channel === "bluesky") {
+        publishResult = await publishToBluesky({ text });
+      } else if (camp.channel === "moltbook") {
+        publishResult = await publishToMoltbook({ title: camp.title, content: text, submolt: body.submolt || "general" });
+      } else {
+        throw new Error(`Unsupported automated publish channel: ${camp.channel}`);
+      }
+      const ref = publishResult.uri || publishResult.post?.id || `${camp.channel}:published`;
+      const recorded = store.recordExternalPublish({
+        campaignId: camp.id,
+        channel: camp.channel,
+        externalRef: ref,
+        text
+      });
+      return sendJson(res, 200, { ok: true, publishResult, ...recorded, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/ops/moltbook/register") {
+    try {
+      const body = await readJsonBody(req);
+      const reg = await registerMoltbookAgent(body);
+      return sendJson(res, 200, { ok: true, registration: reg });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  // Static webpage serving
+  let relPath = pathname.replace(/^\/+/, "");
+  if (pathname === "/") relPath = "index.html";
+  if (pathname === "/backend" || pathname === "/ops") relPath = "backend.html";
+  const safePath = path.normalize(path.join(PUBLIC_DIR, relPath));
+  if (!safePath.startsWith(PUBLIC_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+
+  const ext = path.extname(safePath);
+  res.writeHead(200, {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "Cache-Control": "no-store"
+  });
+  fs.createReadStream(safePath).pipe(res);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`[black-mirror] Local consensus stream server listening at http://${HOST}:${PORT}`);
+  console.log(`[black-mirror] Stream ID: ${store.getPublicState().streamId} (head seq #${store.getPublicState().headSeq})`);
+});

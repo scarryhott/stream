@@ -1,0 +1,10 @@
+{
+  "name": "black-mirror-local-network",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Local-only Black Mirror latent active-inference consensus stream with autonomous in-stream prompt engineering, minimal user-agent interface, and minable settlement receipts.",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "agent": "node scripts/agent_cli.mjs"
+  }
+}

@@ -135,9 +135,27 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  if (req.method === "GET" && (pathname === "/.well-known/black-mirror.json" || pathname === "/api/contracts/catalog")) {
+  if (req.method === "GET" && (pathname === "/.well-known/black-mirror.json" || pathname === "/.well-known/slangstream.json" || pathname === "/api/contracts/catalog")) {
     const origin = `http://${req.headers.host || `127.0.0.1:${PORT}`}`;
     return sendJson(res, 200, store.getDiscoveryManifest(origin));
+  }
+
+  if (req.method === "GET" && pathname === "/api/prompt-stream/public") {
+    return sendJson(res, 200, store.getPublicPromptStream());
+  }
+
+  if (req.method === "GET" && pathname === "/api/tokenomics/blocks") {
+    return sendJson(res, 200, store.getPromptBlocks());
+  }
+
+  if (req.method === "POST" && pathname === "/api/stream/prompt-handshake") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitPromptHandshake(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
   }
 
   if (req.method === "POST" && pathname === "/api/user/infer") {

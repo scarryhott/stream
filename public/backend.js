@@ -35,6 +35,13 @@
   const loopFrameStream = document.getElementById("loop-frame-stream");
   const connectorStrip = document.getElementById("connector-strip");
   const campaignList = document.getElementById("campaign-list");
+  const btnPromptHandshake = document.getElementById("btn-prompt-handshake");
+  const tokPercent = document.getElementById("tok-percent");
+  const tokTelemetry = document.getElementById("tok-telemetry");
+  const tokFill = document.getElementById("tok-fill");
+  const tokMilestones = document.getElementById("tok-milestones");
+  const tokMutualBlock = document.getElementById("tok-mutual-block");
+  const tokBlockList = document.getElementById("tok-block-list");
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
@@ -156,6 +163,63 @@
         `;
       })
       .join("");
+
+    // Stream Duality Tokenization & Minable Public Prompt-Engineering Chain
+    const tok = state.tokenization;
+    if (tok) {
+      tokPercent.textContent = `${tok.readinessPercent}%`;
+      tokTelemetry.textContent = `height #${tok.currentHeight} · ${tok.totalSupplyMinted.toFixed(2)} ${tok.symbol} · epoch ${tok.currentHalvingEpoch} · next ≈${tok.nextBlockBaseReward} · ΣΔF=${tok.totalSurpriseReduced.toFixed(2)}`;
+      tokFill.style.width = `${tok.readinessPercent}%`;
+
+      tokMilestones.innerHTML = (tok.milestones || [])
+        .map(
+          (ms) => `
+            <div class="stage-card">
+              <div class="stage-top">
+                <span class="stage-status ${esc(ms.status)}">${esc(ms.status.replace("_", " "))}</span>
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${ms.score}/20</span>
+              </div>
+              <div class="stage-name">${esc(ms.label)}</div>
+              <div class="stage-detail">${esc(ms.detail)}</div>
+            </div>
+          `
+        )
+        .join("");
+
+      const st = state.streamToken || {};
+      tokMutualBlock.textContent = [
+        `type:           ${st.tokenType || "MUTUAL_STREAM_TOKEN_V1"}`,
+        `co_signers:     ${(tok.mutualTokenCoSigners || []).join(" ⇄ ") || "pending"}`,
+        `verified:       ${tok.mutualTokenValid ? "YES (2/2 Ed25519)" : "NO"}`,
+        `seq_window:     [${(st.seqWindow || [0, 0]).join(" .. ")}]`,
+        `policy_hash_A:  ${(tok.promptPolicyHashA || "").slice(0, 22)}…`,
+        `policy_hash_B:  ${(tok.promptPolicyHashB || "").slice(0, 22)}…`,
+        `duality_digest: ${(tok.dualityDigest || "").slice(0, 22)}…`,
+        `public_prompts: ${tok.publicPromptStreamCount} entries (${tok.handshakesCount} handshakes)`
+      ].join("\n");
+
+      const blocks = (tok.recentBlocks || []).slice(0, 4);
+      if (!blocks.length) {
+        tokBlockList.innerHTML = `<div class="log-item" style="color:var(--ink-muted);">No prompt-engineering work blocks mined yet. Click <strong>Run Dual Handshake</strong> or advance the loop to mine Block #1.</div>`;
+      } else {
+        tokBlockList.innerHTML = blocks
+          .map(
+            (b) => `
+              <div class="log-item">
+                <div class="log-head">
+                  <span style="color:var(--sage);font-weight:600;">Block #${b.height} · +${b.emission.rewardUnits} ${esc(b.emission.symbol)}</span>
+                  <span>policy v${b.promptPolicyVersion} · ΔF -${b.surpriseReduction.toFixed(2)}</span>
+                </div>
+                <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-secondary);">
+                  ${esc(b.prevBlockHash.slice(0, 8))} → ${esc(b.blockHash.slice(0, 8))} · work ${esc(b.proofOfUsefulInference.workDigest.slice(0, 14))}… (n=${b.proofOfUsefulInference.nonce})<br/>
+                  duality: ${esc(b.dualityDigest.slice(0, 14))}… · co-signed: ${esc((b.coSigners || []).join(", "))}
+                </div>
+              </div>
+            `
+          )
+          .join("");
+      }
+    }
 
     // Blockers list
     if (!ops.blockers.length) {
@@ -448,6 +512,33 @@
       busy = false;
     }
   });
+
+  if (btnPromptHandshake) {
+    btnPromptHandshake.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const out = await apiPost("/api/stream/prompt-handshake", {
+          peerActorId: "openclaw-peer",
+          peerDomain: "active-inference contract networking",
+          peerStakeCapUsdc: 7,
+          rail: "x402",
+          surfaceToUser: true
+        });
+        state = out.state;
+        renderAll();
+        showToast(
+          out.minedPromptBlock
+            ? `Dual handshake co-signed · Mined Block #${out.minedPromptBlock.height} (+${out.minedPromptBlock.emission.rewardUnits} SLANG-PROTO)`
+            : "Dual prompt handshake completed"
+        );
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
 
   btnOpsImprove.addEventListener("click", async () => {
     if (busy) return;

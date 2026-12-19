@@ -286,12 +286,15 @@
     grantMeta.textContent = `nonce #${state.grant.revocationNonce} · ${state.grant.active ? "ACTIVE" : "REVOKED"}`;
     btnToggleRevoke.textContent = state.grant.active ? "Revoke Grant" : "Reactivate Grant";
 
+    const tok = state.tokenization || {};
     identityBlock.textContent = [
-      `stream_id:   ${state.streamId}`,
-      `user_root:   ${state.identities.userRoot}`,
-      `live_agent:  ${state.identities.liveAgent}`,
-      `token_win:   seq [${state.streamToken.seqWindow.join(" .. ")}]`,
-      `token_hash:  ${state.streamToken.tokenHash.slice(0, 22)}…`
+      `stream_id:      ${state.streamId}`,
+      `user_root:      ${state.identities.userRoot}`,
+      `live_agent:     ${state.identities.liveAgent}`,
+      `token_type:     ${state.streamToken.tokenType || "MUTUAL_STREAM_TOKEN_V1"}`,
+      `co_signers:     ${(tok.mutualTokenCoSigners || []).join(" ⇄ ") || "live-agent"}`,
+      `duality_digest: ${(state.streamToken.dualityDigest || "").slice(0, 22)}…`,
+      `prompt_blocks:  #${tok.currentHeight || 0} (${(tok.totalSupplyMinted || 0).toFixed(2)} SLANG-PROTO)`
     ].join("\n");
   }
 

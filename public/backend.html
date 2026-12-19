@@ -81,6 +81,48 @@
         <div id="loop-frame-stream" class="log-list"></div>
       </section>
 
+      <!-- 1c. Stream Duality Tokenization & Minable Public Prompt-Engineering Chain -->
+      <section class="ops-panel" aria-label="Stream Duality Tokenization and Prompt Mining">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Stream Duality Tokenization · Public Prompt-Engineering Chain</h2>
+            <p class="panel-subtitle">
+              User Prompt Networking ⇄ Co-Signed MutualStreamToken → Proof-of-Useful-Inference mining (<code>SLANG-PROTO</code> prototype, pending legal &amp; economic audit before mainnet).
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-prompt-handshake" type="button" class="btn btn-primary btn-sm">Run Dual Handshake</button>
+            <a href="/api/prompt-stream/public" target="_blank" class="btn btn-sm" style="text-decoration:none;">Public Prompt Stream ↗</a>
+            <a href="/api/tokenomics/blocks" target="_blank" class="btn btn-sm" style="text-decoration:none;">Mined Blocks JSON ↗</a>
+          </div>
+        </div>
+
+        <div class="progress-summary">
+          <div class="progress-meta-row">
+            <span id="tok-percent" class="progress-percent">0%</span>
+            <span id="tok-telemetry" style="font-family:var(--font-mono);font-size:12px;color:var(--ink-secondary);">
+              height #0 · 0.00 SLANG-PROTO · epoch 1 · next reward 50
+            </span>
+          </div>
+          <div class="progress-track">
+            <div id="tok-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="tok-milestones" class="stage-list"></div>
+
+        <div class="ops-two-col">
+          <div>
+            <div class="section-label">Active Co-Signed MutualStreamToken</div>
+            <pre id="tok-mutual-block" class="code-block"></pre>
+          </div>
+          <div>
+            <div class="section-label">Latest Mined Prompt-Engineering Blocks (PoUI)</div>
+            <div id="tok-block-list" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 2. Stall Diagnostics & Unblocking Feedback Mechanism -->
       <section class="ops-two-col" aria-label="Unmoving Business Diagnostics and Feedback">
         <!-- Left: Detected Blockers -->

@@ -4,7 +4,7 @@ import path from "node:path";
 import {
   createDelegationGrant,
   loadOrCreateKeyring,
-  mintStreamToken,
+  mintMutualStreamToken,
   sha256Hex,
   signDigest
 } from "./crypto.mjs";
@@ -16,6 +16,7 @@ import {
   extractSignalsFromUserText,
   synthesizeLatentInjection
 } from "./prompt_engine.mjs";
+import { computeTokenizationProgress, minePromptEngineeringBlock } from "./tokenomics.mjs";
 
 const STREAM_ID = "bm:local:consensus-stream:v1";
 
@@ -38,6 +39,8 @@ export class BlackMirrorStore extends EventEmitter {
     this.keysPath = path.join(dataDir, "keys.json");
     this.streamPath = path.join(dataDir, "stream.jsonl");
     this.settlementsPath = path.join(dataDir, "settlements.jsonl");
+    this.promptStreamPath = path.join(dataDir, "prompt_stream.jsonl");
+    this.promptBlocksPath = path.join(dataDir, "prompt_blocks.jsonl");
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
 
@@ -45,9 +48,14 @@ export class BlackMirrorStore extends EventEmitter {
     this.keyring = loadOrCreateKeyring(this.keysPath);
     this.frames = readJsonl(this.streamPath);
     this.settlements = readJsonl(this.settlementsPath);
+    this.publicPromptStream = readJsonl(this.promptStreamPath);
+    this.promptBlocks = readJsonl(this.promptBlocksPath);
     this.opsState = fs.existsSync(this.opsPath)
       ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
       : createInitialOpsState();
+
+    this.lastPeerActorId = "openclaw-peer";
+    this.lastPeerPolicyHash = sha256Hex("peer-interoption-policy-v1:openclaw-peer");
 
     if (fs.existsSync(this.statePath)) {
       const saved = JSON.parse(fs.readFileSync(this.statePath, "utf8"));
@@ -57,6 +65,16 @@ export class BlackMirrorStore extends EventEmitter {
       this.dialogue = saved.dialogue || [];
       this.activeInjection = saved.activeInjection || null;
       this.autonomousEnabled = saved.autonomousEnabled ?? true;
+      this.lastPeerActorId = saved.lastPeerActorId || this.lastPeerActorId;
+      this.lastPeerPolicyHash = saved.lastPeerPolicyHash || this.lastPeerPolicyHash;
+
+      // Upgrade any legacy single-signer token cleanly to a co-signed MutualStreamToken
+      if (!this.streamToken?.signatures || this.streamToken.signatures.length < 2) {
+        this.streamToken = this._mintCurrentMutualToken(this.frames.length, this._headHash());
+      }
+      if (this.publicPromptStream.length === 0) {
+        this._seedPublicPromptEntry("GENESIS_SYNC");
+      }
     } else {
       this._initializeGenesis();
     }
@@ -90,6 +108,8 @@ export class BlackMirrorStore extends EventEmitter {
           grant: this.grant,
           policy: this.policy,
           streamToken: this.streamToken,
+          lastPeerActorId: this.lastPeerActorId,
+          lastPeerPolicyHash: this.lastPeerPolicyHash,
           dialogue: this.dialogue.slice(-40),
           activeInjection: this.activeInjection,
           autonomousEnabled: this.autonomousEnabled,
@@ -108,11 +128,94 @@ export class BlackMirrorStore extends EventEmitter {
     return this.frames[this.frames.length - 1].hash;
   }
 
+  _lastPromptBlockHash() {
+    if (this.promptBlocks.length === 0) return "0x0000000000000000000000000000000000000000000000000000000000000000";
+    return this.promptBlocks[this.promptBlocks.length - 1].blockHash;
+  }
+
   _nextSeq() {
     return this.frames.length + 1;
   }
 
-  _appendSignedFrame({ actor, signers, kind, pillar, payload, freeEnergyBefore, freeEnergyAfter }) {
+  _mintCurrentMutualToken(seq, headHash, peerActorId = this.lastPeerActorId) {
+    const promptPolicyHashA = sha256Hex(this.policy?.compiledSystemPrompt || "genesis-a");
+    return mintMutualStreamToken(this.keyring, this.grant, {
+      streamId: STREAM_ID,
+      seq,
+      headHash,
+      promptPolicyHashA,
+      promptPolicyHashB: this.lastPeerPolicyHash,
+      peerActorId
+    });
+  }
+
+  _seedPublicPromptEntry(kind = "GENESIS_PROMPT_POLICY") {
+    const entry = {
+      id: `pp-${Date.now().toString(36)}-${this.publicPromptStream.length + 1}`,
+      seq: this.frames.length,
+      ts: new Date().toISOString(),
+      kind,
+      promptVersion: this.policy.version,
+      promptPolicyHashA: this.streamToken?.promptPolicyHashA || sha256Hex(this.policy.compiledSystemPrompt),
+      promptPolicyHashB: this.lastPeerPolicyHash,
+      dualityDigest: this.streamToken?.dualityDigest || sha256Hex(this.policy.interoptionPromptTemplate),
+      interoptionTemplate: this.policy.interoptionPromptTemplate,
+      changes: this.policy.improvements?.[0]?.changes || ["Initialized public prompt-engineering stream"],
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy,
+      deltaF: 0,
+      peerActorId: this.lastPeerActorId,
+      compatibilityScore: this.policy.priors.interoptionAffinity
+    };
+    this.publicPromptStream.push(entry);
+    appendJsonl(this.promptStreamPath, entry);
+    return entry;
+  }
+
+  _recordPublicPromptAndMineBlock(frame, { changes = [], compatibilityScore, forceMine = false } = {}) {
+    const deltaF = +(frame.freeEnergyAfter - frame.freeEnergyBefore).toFixed(4);
+    const entry = {
+      id: `pp-${Date.now().toString(36)}-${this.publicPromptStream.length + 1}`,
+      seq: frame.seq,
+      ts: frame.ts,
+      kind: frame.kind,
+      promptVersion: this.policy.version,
+      promptPolicyHashA: this.streamToken.promptPolicyHashA,
+      promptPolicyHashB: this.streamToken.promptPolicyHashB,
+      dualityDigest: this.streamToken.dualityDigest,
+      interoptionTemplate: this.policy.interoptionPromptTemplate,
+      changes: changes.length ? changes : [frame.kind],
+      freeEnergyBefore: frame.freeEnergyBefore,
+      freeEnergyAfter: frame.freeEnergyAfter,
+      deltaF,
+      peerActorId: this.lastPeerActorId,
+      compatibilityScore: compatibilityScore ?? this.policy.priors.interoptionAffinity
+    };
+    this.publicPromptStream.push(entry);
+    appendJsonl(this.promptStreamPath, entry);
+
+    let minedBlock = null;
+    if (forceMine || deltaF < 0) {
+      const res = minePromptEngineeringBlock({
+        keyring: this.keyring,
+        prevBlockHash: this._lastPromptBlockHash(),
+        height: this.promptBlocks.length + 1,
+        frame,
+        mutualToken: this.streamToken,
+        policy: this.policy,
+        publicPromptEntry: entry,
+        reason: changes[0] || frame.kind
+      });
+      if (res.mined) {
+        minedBlock = res.block;
+        this.promptBlocks.push(minedBlock);
+        appendJsonl(this.promptBlocksPath, minedBlock);
+      }
+    }
+    return { publicPromptEntry: entry, minedBlock };
+  }
+
+  _appendSignedFrame({ actor, signers, kind, pillar, payload, freeEnergyBefore, freeEnergyAfter, peerActorId }) {
     const seq = this._nextSeq();
     const prevHash = this._headHash();
     const ts = new Date().toISOString();
@@ -132,9 +235,41 @@ export class BlackMirrorStore extends EventEmitter {
     const signatures = (signers || [actor]).map((actorId) => signDigest(this.keyring, actorId, hash));
     const frame = { ...body, hash, signatures };
 
+    if (peerActorId && this.keyring.actors[peerActorId]) {
+      this.lastPeerActorId = peerActorId;
+    } else if (Array.isArray(signers)) {
+      const peerInSigners = signers.find((id) => id !== "user-root" && id !== "live-agent");
+      if (peerInSigners && this.keyring.actors[peerInSigners]) {
+        this.lastPeerActorId = peerInSigners;
+      }
+    }
+
     this.frames.push(frame);
     appendJsonl(this.streamPath, frame);
-    this.streamToken = mintStreamToken(this.keyring, this.grant, STREAM_ID, seq, hash);
+    this.streamToken = this._mintCurrentMutualToken(seq, hash, this.lastPeerActorId);
+
+    const promptTrackedKinds = new Set([
+      "USER_INFERENCE",
+      "USER_CONSENT",
+      "USER_ADJUST",
+      "AUTONOMOUS_PROMPT_IMPROVE",
+      "OPERATOR_FEEDBACK",
+      "SETTLEMENT_MINED",
+      "PROMPT_HANDSHAKE"
+    ]);
+    if (promptTrackedKinds.has(kind)) {
+      const changes = Array.isArray(payload?.promptChanges)
+        ? payload.promptChanges
+        : Array.isArray(payload?.changes)
+          ? payload.changes
+          : [payload?.reason || payload?.title || kind];
+      this._recordPublicPromptAndMineBlock(frame, {
+        changes,
+        compatibilityScore: payload?.compatibilityScore,
+        forceMine: kind === "SETTLEMENT_MINED" || kind === "PROMPT_HANDSHAKE"
+      });
+    }
+
     return frame;
   }
 
@@ -956,26 +1091,167 @@ export class BlackMirrorStore extends EventEmitter {
     this._emitUpdate("LLM_ENRICHED");
   }
 
+  /**
+   * Dual Prompt-Networking Handshake:
+   * Exchanges interoption prompt envelopes between active agents, co-signs a
+   * MutualStreamToken binding promptPolicyHashA ⇄ promptPolicyHashB, publishes
+   * a sanitized entry to the Public Stream of Prompt Engineering, mines a
+   * Proof-of-Useful-Inference work block, and optionally surfaces ONE minimal
+   * consent cue onto the user's screen.
+   */
+  submitPromptHandshake({
+    peerActorId = "openclaw-peer",
+    peerDid,
+    peerDomain = "verified workflow contracting",
+    peerStakeCapUsdc = 8,
+    peerPromptTemplate,
+    rail = "x402",
+    offerTitle,
+    offerSummary,
+    surfaceToUser = true
+  } = {}) {
+    const validPeer = this.keyring.actors[peerActorId] ? peerActorId : "openclaw-peer";
+    const resolvedPeerDid = peerDid || this.keyring.actors[validPeer].did;
+    const envelope =
+      peerPromptTemplate ||
+      [
+        `PEER_INTEROPTION_HANDSHAKE:`,
+        `  peer="${resolvedPeerDid}"`,
+        `  domain="${peerDomain}"`,
+        `  stake_cap_usdc=${Number(peerStakeCapUsdc) || 8}`,
+        `  rail="${rail}"`
+      ].join("\n");
+
+    this.lastPeerActorId = validPeer;
+    this.lastPeerPolicyHash = sha256Hex(envelope);
+
+    const stakeCap = Number(peerStakeCapUsdc) || 8;
+    const withinAutonomous = stakeCap <= this.grant.humanCosignAboveUsdc;
+    const stakeFit = stakeCap <= this.grant.maxValuePerEpochUsdc ? 0.94 : 0.72;
+    const compatibilityScore = +Math.min(0.99, (this.policy.priors.interoptionAffinity + stakeFit) / 2).toFixed(2);
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      { type: "AUTONOMOUS_IMPROVE", reason: `prompt-handshake:${validPeer}` },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["live-agent", validPeer],
+      peerActorId: validPeer,
+      kind: "PROMPT_HANDSHAKE",
+      pillar: "INTELLIGENCE",
+      payload: {
+        peerActorId: validPeer,
+        peerDid: resolvedPeerDid,
+        peerDomain,
+        peerStakeCapUsdc: stakeCap,
+        peerPromptHash: this.lastPeerPolicyHash,
+        compatibilityScore,
+        promptVersion: this.policy.version,
+        changes: [
+          `Dual prompt handshake with ${validPeer} (compatibility ${Math.round(compatibilityScore * 100)}%, stake ≤${stakeCap} USDC)`,
+          ...changes
+        ]
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const latestBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    let injection = null;
+
+    if (surfaceToUser || !withinAutonomous) {
+      injection = {
+        injectionId: `inj-${Date.now().toString(36)}`,
+        pillar: "MARKETING",
+        counterparty: validPeer,
+        networkLabel: validPeer === "virtuals-acp-peer" ? "Virtuals ACP" : validPeer === "base-oracle-peer" ? "Base Oracle" : "OpenClaw",
+        title: offerTitle || `Dual prompt match · ${peerDomain.slice(0, 32)}`,
+        summary:
+          offerSummary ||
+          `Co-signed MutualStreamToken (${Math.round(compatibilityScore * 100)}% prompt fit) for ${peerDomain} at ${stakeCap} USDC via ${rail}. Consenting locks and mines settlement.`,
+        stakeUsdc: stakeCap,
+        stakeDisplay: `${stakeCap} USDC`,
+        rail,
+        predictedDeltaF: deltaF,
+        promptVersion: this.policy.version,
+        dualityDigest: this.streamToken.dualityDigest,
+        requiresHumanCosign: !withinAutonomous,
+        createdAt: new Date().toISOString()
+      };
+      this.activeInjection = injection;
+
+      this.dialogue.push({
+        id: `msg-${Date.now().toString(36)}-ph`,
+        role: "agent",
+        author: "Live Agent (Antigravity)",
+        ts: new Date().toISOString(),
+        text: `Completed dual prompt handshake with ${validPeer} (${Math.round(compatibilityScore * 100)}% fit) and mined Prompt Block #${latestBlock?.height || 1} (+${latestBlock?.emission?.rewardUnits || 0} SLANG-PROTO). One minimal offer is ready below.`,
+        meta: `duality ${this.streamToken.dualityDigest.slice(0, 10)} · seq #${frame.seq}`
+      });
+    }
+
+    this._persistState();
+    this._emitUpdate("PROMPT_HANDSHAKE");
+    return {
+      frame,
+      mutualStreamToken: this.streamToken,
+      compatibilityScore,
+      minedPromptBlock: latestBlock,
+      injection,
+      policy: this.policy
+    };
+  }
+
+  getPublicPromptStream() {
+    return {
+      streamId: STREAM_ID,
+      symbol: "SLANG-PROTO",
+      count: this.publicPromptStream.length,
+      entries: this.publicPromptStream.slice(-50).reverse()
+    };
+  }
+
+  getPromptBlocks() {
+    return {
+      streamId: STREAM_ID,
+      symbol: "SLANG-PROTO",
+      status: "testnet-prototype-pending-legal-audit",
+      height: this.promptBlocks.length,
+      blocks: this.promptBlocks.slice(-50).reverse()
+    };
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
     return {
-      protocol: "black-mirror-contract-stream",
-      version: "0.1.0",
+      protocol: "slangstream-active-inference-duality",
+      compatibleWith: "black-mirror-contract-stream",
+      version: "0.2.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
-        phase2: "contract_as_memory <-> contract_as_inference"
+        phase2: "contract_as_memory <-> contract_as_inference",
+        duality: "user_prompt_networking <-> mutual_stream_tokenization"
       },
       discoveryCost: "free",
       settlementFeeModel: "fee-on-settled-contract-only",
       dividendStatus: "proposed-staged-pending-legal-review",
+      tokenPrototypeStatus: "SLANG-PROTO testnet prototype pending legal & economic audit",
       interoperability: {
         openclawSkillUrl: `${origin}/api/skill`,
         virtualsAcpStandard: "ERC-8183",
         x402Endpoint: `${origin}/api/x402/contract-offer`,
         x402Network: "eip155:8453",
         x402Asset: "USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)",
+        promptHandshakeUrl: `${origin}/api/stream/prompt-handshake`,
+        publicPromptStreamUrl: `${origin}/api/prompt-stream/public`,
+        tokenomicsBlocksUrl: `${origin}/api/tokenomics/blocks`,
         streamStateUrl: `${origin}/api/state`,
         streamEventsUrl: `${origin}/api/events`,
         agentInjectUrl: `${origin}/api/agent/inject`
@@ -988,6 +1264,7 @@ export class BlackMirrorStore extends EventEmitter {
           maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
           activePromptPolicyVersion: this.policy.version,
           freeEnergy: this.policy.freeEnergy,
+          dualityDigest: this.streamToken?.dualityDigest || null,
           interoptionTemplate: this.policy.interoptionPromptTemplate
         }
       ]
@@ -1025,13 +1302,26 @@ export class BlackMirrorStore extends EventEmitter {
         minedSettlements: this.settlements.length,
         totalMiningCredits: totalCredits,
         stagedDividendCredits: stagedPool,
-        interoptionAffinity: this.policy.priors.interoptionAffinity
+        interoptionAffinity: this.policy.priors.interoptionAffinity,
+        promptBlocksMined: this.promptBlocks.length
       }
     };
 
+    const ops = computeOpsDiagnostics(baseState, this.opsState);
+    const tokenization = computeTokenizationProgress({
+      keyring: this.keyring,
+      mutualToken: this.streamToken,
+      promptBlocks: this.promptBlocks,
+      publicPromptStream: this.publicPromptStream,
+      settlements: this.settlements,
+      policy: this.policy,
+      externalParticipants: ops.externalParticipants
+    });
+
     return {
       ...baseState,
-      ops: computeOpsDiagnostics(baseState, this.opsState)
+      ops,
+      tokenization
     };
   }
 }

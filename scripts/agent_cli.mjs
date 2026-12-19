@@ -144,7 +144,38 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop start|stop|tick]");
+  if (cmd === "handshake") {
+    const out = await req("POST", "/api/stream/prompt-handshake", {
+      peerActorId: flags.peer || "openclaw-peer",
+      peerDomain: flags.domain || "autonomous workflow contracting",
+      peerStakeCapUsdc: Number(flags.stake || 7),
+      rail: flags.rail || "x402",
+      surfaceToUser: flags.surface !== "false"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      seq: out.frame.seq,
+      compatibilityScore: out.compatibilityScore,
+      dualityDigest: out.mutualStreamToken.dualityDigest,
+      coSigners: out.mutualStreamToken.signatures.map((s) => s.actorId),
+      minedPromptBlock: out.minedPromptBlock
+        ? {
+            height: out.minedPromptBlock.height,
+            reward: out.minedPromptBlock.emission.rewardUnits,
+            workDigest: out.minedPromptBlock.proofOfUsefulInference.workDigest
+          }
+        : null
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "tokenomics") {
+    const state = await req("GET", "/api/state");
+    console.log(JSON.stringify(state.tokenization, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop start|stop|tick | handshake ... | tokenomics]");
   process.exit(1);
 }
 

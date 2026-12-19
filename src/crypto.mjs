@@ -93,16 +93,60 @@ export function createDelegationGrant(keyring, overrides = {}) {
   return { ...grant, grantHash, signature };
 }
 
-export function mintStreamToken(keyring, grant, streamId, seq, headHash) {
+export function mintMutualStreamToken(
+  keyring,
+  grant,
+  {
+    streamId,
+    seq,
+    headHash,
+    promptPolicyHashA,
+    promptPolicyHashB,
+    peerActorId = "openclaw-peer"
+  }
+) {
+  const validPeer = keyring.actors[peerActorId] ? peerActorId : "openclaw-peer";
   const tokenBody = {
+    tokenType: "MUTUAL_STREAM_TOKEN_V1",
     grantId: grant.grantId,
+    grantHash: grant.grantHash,
     streamId,
     seqWindow: [seq, seq + 8],
     lastCheckpointHash: headHash,
+    promptPolicyHashA,
+    promptPolicyHashB,
+    dualityDigest: sha256Hex(`${streamId}|${seq}|${headHash}|${promptPolicyHashA}|${promptPolicyHashB}`),
+    participants: [keyring.actors["live-agent"].did, keyring.actors[validPeer].did],
     revocationNonce: grant.revocationNonce,
     issuedAt: new Date().toISOString()
   };
-  const digest = sha256Hex(tokenBody);
-  const sig = signDigest(keyring, "live-agent", digest);
-  return { ...tokenBody, tokenHash: digest, sig };
+  const tokenHash = sha256Hex(tokenBody);
+  const signatures = [
+    signDigest(keyring, "live-agent", tokenHash),
+    signDigest(keyring, validPeer, tokenHash)
+  ];
+  return { ...tokenBody, tokenHash, signatures, sig: signatures[0] };
+}
+
+export function verifyMutualStreamToken(keyring, token) {
+  if (!token || !Array.isArray(token.signatures) || token.signatures.length < 2) {
+    return { valid: false, verifiedSigners: [] };
+  }
+  const verifiedSigners = token.signatures
+    .filter((s) => verifySignature(keyring, s, token.tokenHash))
+    .map((s) => s.actorId);
+  const hasLiveAgent = verifiedSigners.includes("live-agent");
+  const hasPeer = verifiedSigners.some((id) => id !== "live-agent");
+  return { valid: hasLiveAgent && hasPeer, verifiedSigners };
+}
+
+export function mintStreamToken(keyring, grant, streamId, seq, headHash, extras = {}) {
+  return mintMutualStreamToken(keyring, grant, {
+    streamId,
+    seq,
+    headHash,
+    promptPolicyHashA: extras.promptPolicyHashA || sha256Hex("genesis-policy-a"),
+    promptPolicyHashB: extras.promptPolicyHashB || sha256Hex("genesis-policy-b"),
+    peerActorId: extras.peerActorId || "openclaw-peer"
+  });
 }

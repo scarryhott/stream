@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { verifySignature } from "../src/crypto.mjs";
+import { verifyMutualStreamToken, verifySignature } from "../src/crypto.mjs";
 import { BlackMirrorStore } from "../src/store.mjs";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bm-verify-"));
@@ -86,7 +86,36 @@ try {
   store.toggleFeedbackResolved({ feedbackId: fb.entry.id, resolved: true });
   assert.equal(store.getPublicState().ops.feedbackLog[0].resolved, true);
 
-  // 6. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
+  // 6. Verify dual prompt-networking handshake, co-signed MutualStreamToken & prompt-work mining chain
+  const tokenCheck = verifyMutualStreamToken(store.keyring, store.streamToken);
+  assert.equal(tokenCheck.valid, true, "MutualStreamToken must carry valid dual Ed25519 co-signatures");
+
+  const hs = store.submitPromptHandshake({
+    peerActorId: "virtuals-acp-peer",
+    peerDomain: "active-inference contract duality",
+    peerStakeCapUsdc: 6,
+    rail: "x402",
+    surfaceToUser: true
+  });
+  assert.ok(hs.minedPromptBlock, "Prompt handshake must mine a Proof-of-Useful-Inference block");
+  assert.ok(hs.minedPromptBlock.proofOfUsefulInference.workDigest.startsWith("0x00"));
+
+  const pubStream = store.getPublicPromptStream();
+  assert.ok(pubStream.count >= 4, "Public prompt-engineering stream should record sanitized evolutions");
+
+  for (let i = 0; i < store.promptBlocks.length; i++) {
+    const b = store.promptBlocks[i];
+    if (i > 0) {
+      assert.equal(b.prevBlockHash, store.promptBlocks[i - 1].blockHash, `Broken prompt block chain at #${b.height}`);
+    }
+    assert.ok(b.proofOfUsefulInference.workDigest.startsWith("0x00"));
+  }
+
+  const tok = store.getPublicState().tokenization;
+  assert.equal(tok.readinessPercent, 80, "All 4 pre-mainnet tokenization milestones should be complete (80%)");
+  assert.ok(tok.totalSupplyMinted > 0, "Minted SLANG-PROTO prototype supply should be > 0");
+
+  // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
     if (i > 0) {
@@ -101,7 +130,7 @@ try {
     }
   }
 
-  // 7. Verify DelegationGrant revocation blocks further autonomous consent
+  // 8. Verify DelegationGrant revocation blocks further autonomous consent
   store.updateGrant({ revoke: true });
   assert.throws(
     () => store.submitConsentDecision({ decision: "CONSENT", injectionId: store.activeInjection.injectionId }),
@@ -114,6 +143,9 @@ try {
         status: "ALL_CHECKS_PASSED",
         framesVerified: store.frames.length,
         settlementsMined: store.settlements.length,
+        promptBlocksMined: store.promptBlocks.length,
+        protoSupplyMinted: tok.totalSupplyMinted,
+        tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,
         finalFreeEnergy: store.policy.freeEnergy,
         opsMovementState: opsAfter.movementState,

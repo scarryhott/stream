@@ -197,7 +197,65 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm]");
+  if (cmd === "communal") {
+    const out = await req("GET", "/api/communal/stream");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "observe") {
+    const out = await req("POST", "/api/communal/observe", {
+      observerActorId: flags.actor || "live-agent",
+      characteristic: flags.trait || "novel-relativity-inference",
+      observation: flags.text || "Observed unique human-grounded progress advancing the communal inference distribution.",
+      confidence: Number(flags.confidence || 0.88)
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      observationId: out.record.id,
+      entropyBits: out.distribution.shannonEntropyBits,
+      basisShift: out.basisShift,
+      minedBlockHeight: out.minedBlock?.height || null
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "partial-settle") {
+    const out = await req("POST", "/api/contracts/partial-settle", {
+      contractId: flags.contract || "ctr-slang-001",
+      fraction: Number(flags.fraction || 0.35),
+      note: flags.note || "Partial milestone verified on active-inference duality stream"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      contractId: out.contract.contractId,
+      settledRatio: out.contract.settledRatio,
+      stakeSettledNow: out.stakeSettledNow,
+      settlementTokenId: out.settlement?.tokenId || null,
+      promptBlockHeight: out.promptBlock?.height || null
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "partial-reopen") {
+    const out = await req("POST", "/api/contracts/partial-reopen", {
+      contractId: flags.contract || "ctr-slang-001",
+      reopenFraction: Number(flags.fraction || 0.2),
+      reason: flags.reason || "Updated communal observation shifted relativity basis; reopening slice for fresh consensus compute"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      contractId: out.contract.contractId,
+      reopenCount: out.contract.reopenCount,
+      settledRatioAfter: out.contract.settledRatio,
+      basisShift: out.basisShift,
+      relativityFrameHash: out.contract.relativityBasis.referenceFrameHash,
+      promptBlockHeight: out.promptBlock?.height || null
+    }, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ...]");
   process.exit(1);
 }
 

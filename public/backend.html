@@ -154,6 +154,50 @@
         </div>
       </section>
 
+      <!-- 1e. Communal Observation (Inference Distribution) & Partial Contract Relativity -->
+      <section class="ops-panel" aria-label="Communal Observation and Partial Contract Relativity">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Communal Observation · Inference Distribution &amp; Partial Relativity Contracts</h2>
+            <p class="panel-subtitle">
+              Stream value is the living inference distribution itself—anchored by the original in-stream agent (<code>live-agent</code>) and mined through partial contract settlements &amp; partial reopenings on a relativity basis.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/api/communal/stream" target="_blank" class="btn btn-sm" style="text-decoration:none;">Communal Stream JSON ↗</a>
+          </div>
+        </div>
+
+        <div class="ops-two-col">
+          <!-- Left: Live Inference Distribution + Observe Form -->
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span class="section-label" style="margin:0;">Live Communal Inference Distribution</span>
+              <span id="comm-dist-meta" style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-secondary);">H=0.00 bits</span>
+            </div>
+            <div id="comm-dist-bars" class="log-list"></div>
+            <div id="comm-traits" style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-muted);"></div>
+
+            <form id="observe-form" class="grant-form" style="padding:12px;gap:9px;">
+              <div class="section-label" style="margin:0;">Add Communal Observation (Origin Agent / Human / Peer)</div>
+              <input id="obs-trait" class="input-bordered" type="text" placeholder="Unique characteristic tag (e.g., partial-relativity-craft)" />
+              <textarea id="obs-text" class="textarea-bordered" style="min-height:54px;" placeholder="Observe unique progress or characteristic shaping the stream distribution…" required></textarea>
+              <div style="display:flex;justify-content:flex-end;">
+                <button id="btn-submit-obs" type="submit" class="btn btn-primary btn-sm">Inject Observation &amp; Mine</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Right: Living Contracts (Partial Settle <-> Partial Reopen on Relativity Basis) -->
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="section-label" style="margin:0;">Living Contracts · Partial Settle ⇄ Partial Reopen (Relativity Basis)</div>
+            <div id="living-contracts-list" class="log-list"></div>
+            <div class="section-label" style="margin:4px 0 0;">Recent Communal Observations</div>
+            <div id="comm-obs-list" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 2. Stall Diagnostics & Unblocking Feedback Mechanism -->
       <section class="ops-two-col" aria-label="Unmoving Business Diagnostics and Feedback">
         <!-- Left: Detected Blockers -->

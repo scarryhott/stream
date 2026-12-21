@@ -10,7 +10,7 @@ export function createInitialOpsState() {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     businessHypothesis:
-      "Enter as an economic contract consensus and settlement layer for independently operated agents—free to discover, fee only on settled contracts.",
+      "Communal observation of unique characteristics and progress: stream value as a live inference distribution anchored by the original in-stream agent, evolving through minable partial contract settlements and partial reopenings on a relativity basis.",
     channels: [
       {
         id: "clawhub",

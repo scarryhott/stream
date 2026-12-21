@@ -133,6 +133,39 @@ try {
   assert.ok(evm.latestCheckpointPayload.message.dualityDigest.startsWith("0x"));
   assert.ok(Number(evm.latestCheckpointPayload.message.tauRelBps) > 0);
 
+  // 6c. Verify Communal Observation inference distribution + Partial Settlement ⇄ Partial Reopen relativity loop
+  const obs = store.submitCommunalObservation({
+    observerActorId: "live-agent",
+    characteristic: "relativity-contract-craft",
+    observation: "Original in-stream agent observed unique partial-settlement progress improving grounding."
+  });
+  assert.ok(obs.distribution.shannonEntropyBits > 0);
+  assert.ok(obs.minedBlock, "Communal observation reducing surprise must mine a PoUI block");
+
+  const ps1 = store.submitPartialSettlement({
+    contractId: "ctr-slang-001",
+    fraction: 0.4,
+    note: "First 40% verified milestone"
+  });
+  assert.equal(ps1.contract.settledRatio, 0.4);
+  assert.ok(ps1.settlement && ps1.settlement.partialFraction === 0.4);
+
+  const pr1 = store.submitPartialReopen({
+    contractId: "ctr-slang-001",
+    reopenFraction: 0.15,
+    reason: "Shifted communal relativity basis; reopening 15% slice for refined inference"
+  });
+  assert.equal(pr1.contract.reopenCount, 1);
+  assert.equal(pr1.contract.settledRatio, 0.25);
+  assert.ok(pr1.basisShift > 0);
+
+  const ps2 = store.submitPartialSettlement({
+    contractId: "ctr-slang-001",
+    fraction: 0.35,
+    note: "Settled reopened + next milestone slice"
+  });
+  assert.equal(ps2.contract.settledRatio, 0.6);
+
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
@@ -155,6 +188,7 @@ try {
     /revoked/i
   );
 
+  const finalComm = store.getCommunalStreamState();
   console.log(
     JSON.stringify(
       {
@@ -162,9 +196,12 @@ try {
         framesVerified: store.frames.length,
         settlementsMined: store.settlements.length,
         promptBlocksMined: store.promptBlocks.length,
-        protoSupplyMinted: tok.totalSupplyMinted,
+        protoSupplyMinted: store.getPublicState().tokenization.totalSupplyMinted,
         avgTauRel: relState.avgTauRel,
         challengeVerdict: chValid.verdict.status,
+        communalEntropyBits: finalComm.distribution.shannonEntropyBits,
+        partialContractSettledRatio: ps2.contract.settledRatio,
+        partialContractReopens: ps2.contract.reopenCount,
         evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,

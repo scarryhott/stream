@@ -46,6 +46,14 @@
   const relEdgeList = document.getElementById("rel-edge-list");
   const evmCheckpointBlock = document.getElementById("evm-checkpoint-block");
   const challengeLog = document.getElementById("challenge-log");
+  const commDistMeta = document.getElementById("comm-dist-meta");
+  const commDistBars = document.getElementById("comm-dist-bars");
+  const commTraits = document.getElementById("comm-traits");
+  const livingContractsList = document.getElementById("living-contracts-list");
+  const commObsList = document.getElementById("comm-obs-list");
+  const observeForm = document.getElementById("observe-form");
+  const obsTrait = document.getElementById("obs-trait");
+  const obsText = document.getElementById("obs-text");
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
@@ -281,6 +289,124 @@
         `executingAgt:  ${msg.executingAgent || ""}`,
         `humanAnchor:   ${msg.humanAnchor || ""}`
       ].join("\n");
+    }
+
+    // Communal Observation Inference Distribution & Partial Contract Relativity
+    const comm = state.communal;
+    if (comm && commDistBars) {
+      const dist = comm.distribution;
+      commDistMeta.textContent = `H=${dist.shannonEntropyBits.toFixed(2)}/${dist.maxEntropyBits.toFixed(2)} bits · ${dist.observationCount} obs · hash ${dist.distributionHash.slice(0, 10)}`;
+
+      const dimLabels = {
+        grounding: "Physical / Human Grounding",
+        workProgress: "Verified Work Progress",
+        uniqueCharacteristics: "Unique Characteristics",
+        agencyContinuity: "Agency Continuity",
+        interoptionRelativity: "Interoption Relativity"
+      };
+
+      commDistBars.innerHTML = (dist.dimensions || [])
+        .map((d) => {
+          const pct = Math.round((dist.probabilities[d] || 0) * 100);
+          return `
+            <div class="log-item" style="padding:8px 11px;gap:5px;">
+              <div class="log-head">
+                <span style="color:var(--ink);font-weight:500;">${esc(dimLabels[d] || d)}</span>
+                <span>${pct}% (${(dist.probabilities[d] || 0).toFixed(3)})</span>
+              </div>
+              <div class="progress-track" style="height:6px;">
+                <div class="progress-fill" style="width:${Math.min(100, pct * 2.5)}%;"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      commTraits.textContent = `Unique traits (${dist.uniqueCharacteristics.length}): ${dist.uniqueCharacteristics.slice(0, 6).join(" · ")}`;
+
+      livingContractsList.innerHTML = (comm.contracts || [])
+        .map((c) => {
+          const pct = Math.round(c.settledRatio * 100);
+          return `
+            <div class="log-item" data-contract-id="${esc(c.contractId)}">
+              <div class="log-head">
+                <span style="color:var(--ink);font-weight:600;">${esc(c.contractId)} · ${esc(c.status)}</span>
+                <span>${pct}% settled (${c.settledUsdc}/${c.totalStakeUsdc} USDC) · reopens: ${c.reopenCount}</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-secondary);">${esc(c.title)}</div>
+              <div class="progress-track" style="height:7px;">
+                <div class="progress-fill" style="width:${pct}%;"></div>
+              </div>
+              <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">
+                relativity frame: ${esc(c.relativityBasis.referenceFrameHash.slice(0, 14))}… · shift=${c.relativityBasis.basisShift} · ${esc(c.relativityBasis.note)}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:2px;">
+                <button type="button" class="btn btn-primary btn-sm partial-settle-btn" ${pct >= 100 ? "disabled" : ""}>Partial Settle (+35%)</button>
+                <button type="button" class="btn btn-sm partial-reopen-btn" ${pct <= 0 ? "disabled" : ""}>Partial Reopen (-20% Relativity)</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      livingContractsList.querySelectorAll(".partial-settle-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (busy) return;
+          busy = true;
+          const contractId = btn.closest("[data-contract-id]").dataset.contractId;
+          try {
+            const out = await apiPost("/api/contracts/partial-settle", {
+              contractId,
+              fraction: 0.35,
+              note: "Verified partial contract milestone settled via backend relativity loop"
+            });
+            state = out.state;
+            renderAll();
+            showToast(`Settled +35% (${out.stakeSettledNow} USDC) · total ${Math.round(out.contract.settledRatio * 100)}%`);
+          } catch (err) {
+            showToast(err.message);
+          } finally {
+            busy = false;
+          }
+        });
+      });
+
+      livingContractsList.querySelectorAll(".partial-reopen-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (busy) return;
+          busy = true;
+          const contractId = btn.closest("[data-contract-id]").dataset.contractId;
+          try {
+            const out = await apiPost("/api/contracts/partial-reopen", {
+              contractId,
+              reopenFraction: 0.2,
+              reason: "Communal inference distribution shifted; reopening 20% slice on updated relativity basis"
+            });
+            state = out.state;
+            renderAll();
+            showToast(`Reopened 20% slice (relativity shift ${out.basisShift})`);
+          } catch (err) {
+            showToast(err.message);
+          } finally {
+            busy = false;
+          }
+        });
+      });
+
+      commObsList.innerHTML = (comm.observations || [])
+        .slice(0, 3)
+        .map(
+          (o) => `
+            <div class="log-item" style="padding:9px 11px;">
+              <div class="log-head">
+                <span><strong>${esc(o.observerActorId)}</strong> (${esc(o.observerRole)})</span>
+                <span>${esc(o.characteristic)}</span>
+              </div>
+              <div style="font-size:12px;color:var(--ink-secondary);">${esc(o.observation)}</div>
+            </div>
+          `
+        )
+        .join("");
     }
 
     // Blockers list
@@ -614,6 +740,32 @@
         state = out.state;
         renderAll();
         showToast(`${out.verdict.status}: ${out.verdict.verdictReason.slice(0, 80)}`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  if (observeForm) {
+    observeForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const text = obsText.value.trim();
+      if (!text) return;
+      busy = true;
+      try {
+        const out = await apiPost("/api/communal/observe", {
+          observerActorId: "user-root",
+          characteristic: obsTrait.value.trim() || "user-observed-progress",
+          observation: text
+        });
+        obsTrait.value = "";
+        obsText.value = "";
+        state = out.state;
+        renderAll();
+        showToast(`Observation folded (TVD shift ${out.basisShift}, H=${out.distribution.shannonEntropyBits.toFixed(2)} bits)`);
       } catch (err) {
         showToast(err.message);
       } finally {

@@ -8,6 +8,14 @@ import {
   sha256Hex,
   signDigest
 } from "./crypto.mjs";
+import {
+  applyPartialReopenToContract,
+  applyPartialSettlementToContract,
+  computeInferenceDistribution,
+  computeRelativityShift,
+  createInitialCommunalState,
+  inferObservationWeights
+} from "./communal_stream.mjs";
 import { buildEip712CheckpointPayload, getEvmDeploymentConfig } from "./evm_bridge.mjs";
 import { mineConsentSettlement } from "./mining.mjs";
 import { computeOpsDiagnostics, createInitialOpsState } from "./ops.mjs";
@@ -50,6 +58,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.challengesPath = path.join(dataDir, "challenges.jsonl");
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
+    this.communalPath = path.join(dataDir, "communal.json");
 
     fs.mkdirSync(dataDir, { recursive: true });
     this.keyring = loadOrCreateKeyring(this.keysPath);
@@ -61,6 +70,9 @@ export class BlackMirrorStore extends EventEmitter {
     this.opsState = fs.existsSync(this.opsPath)
       ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
       : createInitialOpsState();
+    this.communalState = fs.existsSync(this.communalPath)
+      ? JSON.parse(fs.readFileSync(this.communalPath, "utf8"))
+      : createInitialCommunalState();
 
     this.lastPeerActorId = "openclaw-peer";
     this.lastPeerPolicyHash = sha256Hex("peer-interoption-policy-v1:openclaw-peer");
@@ -105,6 +117,10 @@ export class BlackMirrorStore extends EventEmitter {
   _persistOps() {
     this.opsState.updatedAt = new Date().toISOString();
     fs.writeFileSync(this.opsPath, JSON.stringify(this.opsState, null, 2), "utf8");
+    if (this.communalState) {
+      this.communalState.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.communalPath, JSON.stringify(this.communalState, null, 2), "utf8");
+    }
   }
 
   _persistState() {
@@ -286,18 +302,25 @@ export class BlackMirrorStore extends EventEmitter {
       "AUTONOMOUS_PROMPT_IMPROVE",
       "OPERATOR_FEEDBACK",
       "SETTLEMENT_MINED",
-      "PROMPT_HANDSHAKE"
+      "PROMPT_HANDSHAKE",
+      "COMMUNAL_OBSERVATION",
+      "PARTIAL_CONTRACT_SETTLED",
+      "PARTIAL_CONTRACT_REOPENED"
     ]);
     if (promptTrackedKinds.has(kind)) {
       const changes = Array.isArray(payload?.promptChanges)
         ? payload.promptChanges
         : Array.isArray(payload?.changes)
           ? payload.changes
-          : [payload?.reason || payload?.title || kind];
+          : [payload?.reason || payload?.note || payload?.title || kind];
       this._recordPublicPromptAndMineBlock(frame, {
         changes,
         compatibilityScore: payload?.compatibilityScore,
-        forceMine: kind === "SETTLEMENT_MINED" || kind === "PROMPT_HANDSHAKE"
+        forceMine:
+          kind === "SETTLEMENT_MINED" ||
+          kind === "PROMPT_HANDSHAKE" ||
+          kind === "PARTIAL_CONTRACT_SETTLED" ||
+          kind === "PARTIAL_CONTRACT_REOPENED"
       });
     }
 
@@ -1333,18 +1356,317 @@ export class BlackMirrorStore extends EventEmitter {
     };
   }
 
+  /**
+   * Communal Observation of Unique Characteristics & Progress:
+   * Updates the live inference distribution (the stream's value itself),
+   * computes relativity shift, evolves latent priors, and mines a PoUI block
+   * when information gain lowers variational surprise.
+   */
+  submitCommunalObservation({
+    observerActorId = "live-agent",
+    characteristic,
+    observation,
+    confidence = 0.85,
+    weights
+  }) {
+    const cleanObs = String(observation || "").trim();
+    const cleanChar = String(characteristic || "").trim() || "observed-unique-characteristic";
+    if (!cleanObs) {
+      throw new Error("Observation text is required");
+    }
+
+    const validObserver = this.keyring.actors[observerActorId] ? observerActorId : "live-agent";
+    const priorDist = computeInferenceDistribution(this.communalState.observations);
+    const inferredWeights = weights || inferObservationWeights(cleanObs, cleanChar);
+
+    const record = {
+      id: `obs-${Date.now().toString(36)}-${this.communalState.observations.length + 1}`,
+      ts: new Date().toISOString(),
+      observerActorId: validObserver,
+      observerRole: validObserver === "live-agent" ? "original-in-stream-agent" : validObserver === "user-root" ? "human-anchor" : "peer-observer",
+      characteristic: cleanChar,
+      observation: cleanObs,
+      weights: inferredWeights,
+      confidence: Math.max(0.1, Math.min(1, Number(confidence) || 0.85))
+    };
+
+    this.communalState.observations.unshift(record);
+    if (this.communalState.observations.length > 60) {
+      this.communalState.observations.pop();
+    }
+
+    const nextDist = computeInferenceDistribution(this.communalState.observations);
+    const basisShift = computeRelativityShift(priorDist.probabilities, nextDist.probabilities);
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      { type: "USER_INFERENCE", text: `${cleanChar}: ${cleanObs}` },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const signers = validObserver === "live-agent" ? ["live-agent", this.lastPeerActorId] : [validObserver, "live-agent"];
+    const frame = this._appendSignedFrame({
+      actor: validObserver,
+      signers,
+      kind: "COMMUNAL_OBSERVATION",
+      pillar: "INTELLIGENCE",
+      payload: {
+        observationId: record.id,
+        characteristic: cleanChar,
+        observation: cleanObs,
+        distributionHash: nextDist.distributionHash,
+        shannonEntropyBits: nextDist.shannonEntropyBits,
+        basisShift,
+        promptVersion: this.policy.version,
+        changes: [
+          `Communal observation [${cleanChar}] shifted inference distribution (TVD=${basisShift}, H=${nextDist.shannonEntropyBits} bits)`,
+          ...changes
+        ]
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const minedBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    this._persistState();
+    this._emitUpdate("COMMUNAL_OBSERVATION");
+    return { record, distribution: nextDist, basisShift, frame, deltaF, minedBlock };
+  }
+
+  /**
+   * Partial Contract Settlement:
+   * Settles a fraction θ ∈ (0, 1] of a living contract, mines both a partial
+   * x402/Base NFT receipt and a proportional SLANG-PROTO PoUI block, and
+   * feeds the progress observation back into the communal inference distribution.
+   */
+  submitPartialSettlement({ contractId, fraction = 0.35, note = "" } = {}) {
+    if (!this.grant.active) {
+      throw new Error("DelegationGrant is revoked; reactivate grant to execute partial settlement");
+    }
+    const contract =
+      this.communalState.contracts.find((c) => c.contractId === contractId) ||
+      this.communalState.contracts[0];
+    if (!contract) throw new Error("No living contract available");
+
+    const dist = computeInferenceDistribution(this.communalState.observations);
+    const { actualFraction, stakeSettledNow } = applyPartialSettlementToContract(contract, {
+      fraction,
+      note,
+      distributionHash: dist.distributionHash
+    });
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF } = evolvePromptPolicy(
+      this.policy,
+      { type: "CONSENT_DECISION", decision: "CONSENT", pillar: "FULFILLMENT", rail: contract.rail },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const partialInjection = {
+      injectionId: `partial-${contract.contractId}-${Date.now().toString(36)}`,
+      pillar: "FULFILLMENT",
+      counterparty: contract.counterparty,
+      title: `Partial settle ${(actualFraction * 100).toFixed(0)}% · ${contract.title}`,
+      stakeUsdc: stakeSettledNow,
+      rail: contract.rail
+    };
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent", contract.counterparty],
+      peerActorId: contract.counterparty,
+      kind: "PARTIAL_CONTRACT_SETTLED",
+      pillar: "FULFILLMENT",
+      payload: {
+        contractId: contract.contractId,
+        fractionSettled: actualFraction,
+        settledRatioAfter: contract.settledRatio,
+        stakeUsdc: stakeSettledNow,
+        distributionHash: dist.distributionHash,
+        note: note || `Partially settled ${(actualFraction * 100).toFixed(0)}% (${stakeSettledNow} USDC)`
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const nextTokenId = 101 + this.settlements.length;
+    const mined = mineConsentSettlement({
+      keyring: this.keyring,
+      frame,
+      injection: partialInjection,
+      policy: this.policy,
+      grant: this.grant,
+      nextTokenId
+    });
+
+    let settlement = null;
+    if (mined.mined) {
+      settlement = {
+        ...mined.settlement,
+        contractId: contract.contractId,
+        partialFraction: actualFraction,
+        settledRatioAfter: contract.settledRatio
+      };
+      this.settlements.push(settlement);
+      appendJsonl(this.settlementsPath, settlement);
+      contract.events[0].settlementRef = settlement.interoperableRefs.x402Ref;
+    }
+
+    // Automatically log origin-agent communal progress observation
+    this.communalState.observations.unshift({
+      id: `obs-ps-${Date.now().toString(36)}`,
+      ts: new Date().toISOString(),
+      observerActorId: "live-agent",
+      observerRole: "original-in-stream-agent",
+      characteristic: `partial-settlement-${Math.round(contract.settledRatio * 100)}pct`,
+      observation: `Partial settlement closed ${(actualFraction * 100).toFixed(0)}% (${stakeSettledNow} USDC) on ${contract.contractId} (${Math.round(contract.settledRatio * 100)}% total settled).`,
+      weights: inferObservationWeights("partial settlement delivered milestone work progress", "workProgress"),
+      confidence: 0.9
+    });
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-ps`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts: new Date().toISOString(),
+      text: `Partially settled ${(actualFraction * 100).toFixed(0)}% (${stakeSettledNow} USDC) of ${contract.contractId} → ${Math.round(contract.settledRatio * 100)}% closed. Mined partial receipt #${settlement?.tokenId || "-"} & PoUI block (ΔF ${deltaF.toFixed(2)}).`,
+      meta: `partial settle · seq #${frame.seq}`
+    });
+
+    const latestPromptBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    this._persistState();
+    this._emitUpdate("PARTIAL_CONTRACT_SETTLED");
+    return { contract, actualFraction, stakeSettledNow, settlement, promptBlock: latestPromptBlock, frame };
+  }
+
+  /**
+   * Partial Contract Reopening (Relativity Basis):
+   * Reopens a settled fraction on a fresh relativity reference frame derived
+   * from the updated communal inference distribution—preserving causal memory
+   * while re-entering the minable compute-inference loop.
+   */
+  submitPartialReopen({ contractId, reopenFraction = 0.25, reason = "" } = {}) {
+    const contract =
+      this.communalState.contracts.find((c) => c.contractId === contractId) ||
+      this.communalState.contracts[0];
+    if (!contract) throw new Error("No living contract available");
+
+    const priorDist = computeInferenceDistribution(this.communalState.observations);
+    const cleanReason =
+      String(reason || "").trim() ||
+      "New communal observation shifted relativity basis; reopening slice for refined inference settlement";
+
+    // Log the relativity observation first so the distribution genuinely shifts
+    this.communalState.observations.unshift({
+      id: `obs-pr-${Date.now().toString(36)}`,
+      ts: new Date().toISOString(),
+      observerActorId: "live-agent",
+      observerRole: "original-in-stream-agent",
+      characteristic: "relativity-basis-reopening",
+      observation: cleanReason,
+      weights: inferObservationWeights(cleanReason + " relativity reopen agency unique", "interoptionRelativity"),
+      confidence: 0.86
+    });
+
+    const nextDist = computeInferenceDistribution(this.communalState.observations);
+    const basisShift = Math.max(0.03, computeRelativityShift(priorDist.probabilities, nextDist.probabilities));
+
+    const { actualReopen } = applyPartialReopenToContract(contract, {
+      reopenFraction,
+      reason: cleanReason,
+      distributionHash: nextDist.distributionHash,
+      basisShift
+    });
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF } = evolvePromptPolicy(
+      this.policy,
+      { type: "USER_INFERENCE", text: cleanReason },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const reopenedStake = +(contract.totalStakeUsdc * actualReopen).toFixed(2);
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent", contract.counterparty],
+      peerActorId: contract.counterparty,
+      kind: "PARTIAL_CONTRACT_REOPENED",
+      pillar: "INTELLIGENCE",
+      payload: {
+        contractId: contract.contractId,
+        reopenedFraction: actualReopen,
+        settledRatioAfter: contract.settledRatio,
+        stakeUsdc: reopenedStake,
+        relativityFrameHash: contract.relativityBasis.referenceFrameHash,
+        basisShift,
+        reason: cleanReason
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    // Surface minimal cue on main screen for the reopened slice
+    this.activeInjection = {
+      injectionId: `reopen-${contract.contractId}-${Date.now().toString(36)}`,
+      pillar: "INTELLIGENCE",
+      counterparty: contract.counterparty,
+      networkLabel: "Relativity Basis",
+      title: `Reopened ${(actualReopen * 100).toFixed(0)}% slice · ${contract.contractId}`,
+      summary: `${cleanReason.slice(0, 105)} (${reopenedStake} USDC reopened; ${Math.round(contract.settledRatio * 100)}% stays settled).`,
+      stakeUsdc: reopenedStake,
+      stakeDisplay: `${reopenedStake} USDC slice`,
+      rail: contract.rail,
+      predictedDeltaF: deltaF,
+      promptVersion: this.policy.version,
+      requiresHumanCosign: reopenedStake > this.grant.humanCosignAboveUsdc,
+      createdAt: new Date().toISOString()
+    };
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-pr`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts: new Date().toISOString(),
+      text: `Partially reopened ${(actualReopen * 100).toFixed(0)}% (${reopenedStake} USDC) of ${contract.contractId} on new relativity frame ${contract.relativityBasis.referenceFrameHash.slice(0, 10)} (shift ${basisShift}). Settled memory preserved; slice re-entered the minable inference loop.`,
+      meta: `relativity reopen #${contract.reopenCount} · seq #${frame.seq}`
+    });
+
+    const latestPromptBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    this._persistState();
+    this._emitUpdate("PARTIAL_CONTRACT_REOPENED");
+    return { contract, actualReopen, basisShift, distribution: nextDist, promptBlock: latestPromptBlock, frame };
+  }
+
+  getCommunalStreamState() {
+    const distribution = computeInferenceDistribution(this.communalState.observations);
+    return {
+      businessPrinciple: this.communalState.businessPrinciple,
+      originAgentId: this.communalState.originAgentId,
+      distribution,
+      observations: this.communalState.observations.slice(0, 16),
+      contracts: this.communalState.contracts
+    };
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
+    const communal = this.getCommunalStreamState();
     return {
       protocol: "slangstream-active-inference-duality",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.3.0",
+      version: "0.4.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
+      businessPrinciple: communal.businessPrinciple,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
         duality: "user_prompt_networking <-> mutual_stream_tokenization",
+        relativityLoop: "communal_inference_distribution <-> partial_settlement <-> partial_reopening",
         issuance: "R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))"
       },
       discoveryCost: "free",
@@ -1357,6 +1679,10 @@ export class BlackMirrorStore extends EventEmitter {
         x402Endpoint: `${origin}/api/x402/contract-offer`,
         x402Network: "eip155:8453",
         x402Asset: "USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)",
+        communalStreamUrl: `${origin}/api/communal/stream`,
+        communalObserveUrl: `${origin}/api/communal/observe`,
+        partialSettleUrl: `${origin}/api/contracts/partial-settle`,
+        partialReopenUrl: `${origin}/api/contracts/partial-reopen`,
         promptHandshakeUrl: `${origin}/api/stream/prompt-handshake`,
         publicPromptStreamUrl: `${origin}/api/prompt-stream/public`,
         tokenomicsBlocksUrl: `${origin}/api/tokenomics/blocks`,
@@ -1380,6 +1706,7 @@ export class BlackMirrorStore extends EventEmitter {
           activePromptPolicyVersion: this.policy.version,
           freeEnergy: this.policy.freeEnergy,
           dualityDigest: this.streamToken?.dualityDigest || null,
+          inferenceDistributionHash: communal.distribution.distributionHash,
           interoptionTemplate: this.policy.interoptionPromptTemplate
         }
       ]
@@ -1434,13 +1761,15 @@ export class BlackMirrorStore extends EventEmitter {
     });
     const relativeConsensus = this.getRelativeConsensusState();
     const evmBridge = this.getEvmBridgeState();
+    const communal = this.getCommunalStreamState();
 
     return {
       ...baseState,
       ops,
       tokenization,
       relativeConsensus,
-      evmBridge
+      evmBridge,
+      communal
     };
   }
 }

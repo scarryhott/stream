@@ -188,6 +188,40 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && pathname === "/api/communal/stream") {
+    return sendJson(res, 200, store.getCommunalStreamState());
+  }
+
+  if (req.method === "POST" && pathname === "/api/communal/observe") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitCommunalObservation(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/contracts/partial-settle") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitPartialSettlement(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/contracts/partial-reopen") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitPartialReopen(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
   if (req.method === "POST" && pathname === "/api/user/infer") {
     try {
       const body = await readJsonBody(req);

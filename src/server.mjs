@@ -222,6 +222,30 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "GET" && pathname === "/api/sales/catalog") {
+    return sendJson(res, 200, store.getSalesReputationState());
+  }
+
+  if (req.method === "POST" && pathname === "/api/sales/close") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitContractSale(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/sales/memetic-return") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitMemeticReturn(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
   if (req.method === "POST" && pathname === "/api/user/infer") {
     try {
       const body = await readJsonBody(req);

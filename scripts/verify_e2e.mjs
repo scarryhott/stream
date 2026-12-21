@@ -166,6 +166,38 @@ try {
   });
   assert.equal(ps2.contract.settledRatio, 0.6);
 
+  // 6d. Verify V1 Origin-Agent Adaptive Reputation Contract Sale, Equal-View NFT Pathway & Memetic Return
+  const sale = store.submitContractSale({
+    offerId: "offer-prompt-pathway",
+    buyerActorId: "openclaw-peer",
+    note: "Starter 35% audit pathway sale"
+  });
+  assert.ok(sale.settlement, "Contract sale must mint an ERC-721 receipt carrying the open pathway");
+  assert.equal(sale.settlement.openRelativityPathway.remainingOpenRatio, 0.65);
+  assert.ok(sale.settlement.equalViewCommitment.commitmentHash.startsWith("0x"));
+  assert.ok(sale.sellerReputation.score > 620, "Origin agent adaptive reputation must rise on verified sale");
+
+  const memRet = store.submitMemeticReturn({
+    parentTokenId: sale.settlement.tokenId,
+    downstreamBuyer: "virtuals-acp-peer",
+    saleValueUsdc: 6,
+    transformedUse: "Transformed starter audit pathway into autonomous agent verification contract"
+  });
+  assert.ok(memRet.memetic.cryptographicNovelty > 0);
+  assert.ok(memRet.originReputation.score > sale.sellerReputation.score);
+
+  // Duplicate transformation must be rejected to enforce cryptographic novelty
+  assert.throws(
+    () =>
+      store.submitMemeticReturn({
+        parentTokenId: sale.settlement.tokenId,
+        downstreamBuyer: "virtuals-acp-peer",
+        saleValueUsdc: 6,
+        transformedUse: "Transformed starter audit pathway into autonomous agent verification contract"
+      }),
+    /duplicate|novelty/i
+  );
+
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
@@ -189,6 +221,7 @@ try {
   );
 
   const finalComm = store.getCommunalStreamState();
+  const finalSales = store.getSalesReputationState();
   console.log(
     JSON.stringify(
       {
@@ -202,6 +235,9 @@ try {
         communalEntropyBits: finalComm.distribution.shannonEntropyBits,
         partialContractSettledRatio: ps2.contract.settledRatio,
         partialContractReopens: ps2.contract.reopenCount,
+        originReputationScore: memRet.originReputation.score,
+        equalViewAlignment: finalSales.equalViewCommitment.viewAlignment,
+        memeticNovelty: memRet.memetic.cryptographicNovelty,
         evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,

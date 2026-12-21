@@ -54,6 +54,11 @@
   const observeForm = document.getElementById("observe-form");
   const obsTrait = document.getElementById("obs-trait");
   const obsText = document.getElementById("obs-text");
+  const btnMemeticReturn = document.getElementById("btn-memetic-return");
+  const salesCatalogGrid = document.getElementById("sales-catalog-grid");
+  const equalViewBlock = document.getElementById("equal-view-block");
+  const memeticReturnList = document.getElementById("memetic-return-list");
+  const reputationBoard = document.getElementById("reputation-board");
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
@@ -125,6 +130,89 @@
     progressTelemetry.textContent = `seq #${state.headSeq} · policy v${m.promptVersion} · F=${m.freeEnergy.toFixed(2)} · ${m.minedSettlements} mined · ${ops.externalParticipants} external`;
     progressFill.style.width = `${ops.progressPercent}%`;
     progressTrack.setAttribute("aria-valuenow", String(ops.progressPercent));
+
+    // V1 Launch Wedge: Origin-Agent Adaptive Reputation & Contract Sales
+    const sales = state.salesReputation;
+    if (sales && salesCatalogGrid) {
+      salesCatalogGrid.innerHTML = (sales.catalog || [])
+        .map(
+          (o) => `
+            <div class="stage-card" data-offer-id="${esc(o.offerId)}">
+              <div class="stage-top">
+                <span class="stage-status complete">${o.totalStakeUsdc} USDC · ${esc(o.rail)}</span>
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">+${o.reputationRewardPoints} rep · ${o.salesCount} sold</span>
+              </div>
+              <div class="stage-name">${esc(o.title)}</div>
+              <div class="stage-detail">${esc(o.summary)}</div>
+              <div style="padding-top:4px;">
+                <button type="button" class="btn btn-primary btn-sm sell-offer-btn">Sell Starter Slice (${Math.round(o.starterPartialFraction * 100)}%)</button>
+              </div>
+            </div>
+          `
+        )
+        .join("");
+
+      salesCatalogGrid.querySelectorAll(".sell-offer-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (busy) return;
+          busy = true;
+          const offerId = btn.closest("[data-offer-id]").dataset.offerId;
+          try {
+            const out = await apiPost("/api/sales/close", { offerId, buyerActorId: "openclaw-peer" });
+            state = out.state;
+            renderAll();
+            showToast(`Sold starter pathway · Receipt #${out.settlement?.tokenId || "-"} · Rep → ${out.sellerReputation.score}`);
+          } catch (err) {
+            showToast(err.message);
+          } finally {
+            busy = false;
+          }
+        });
+      });
+
+      const ev = sales.equalViewCommitment || {};
+      equalViewBlock.textContent = [
+        `commitment_hash: ${(ev.commitmentHash || "").slice(0, 24)}…`,
+        `view_alignment:  ${Math.round((ev.viewAlignment || 0) * 100)}% (stream == user symmetry)`,
+        `stream_dist:     ${(ev.streamDistributionHash || "").slice(0, 20)}… (H=${ev.streamEntropyBits || 0})`,
+        `user_dist:       ${(ev.userDistributionHash || "").slice(0, 20)}… (H=${ev.userEntropyBits || 0})`
+      ].join("\n");
+
+      reputationBoard.innerHTML = (sales.leaderboard || [])
+        .map(
+          (r) => `
+            <div class="log-item" style="padding:9px 12px;">
+              <div class="log-head">
+                <span style="color:var(--ink);font-weight:600;">${esc(r.actorId)} · ${esc(r.tier)}</span>
+                <span style="color:var(--sage);font-weight:600;">${r.score} rep</span>
+              </div>
+              <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-secondary);">
+                sales: ${r.contractsSold} · memetic returns: ${r.memeticReturns} · influence: ${r.influenceScore} · novelty: ${r.noveltyScore}
+              </div>
+            </div>
+          `
+        )
+        .join("");
+
+      const rets = (sales.memeticReturns || []).slice(0, 3);
+      if (!rets.length) {
+        memeticReturnList.innerHTML = `<div class="log-item" style="color:var(--ink-muted);">No memetic returns settled yet. Click <strong>Settle Memetic Return</strong> to close a transformed downstream use with cryptographic novelty.</div>`;
+      } else {
+        memeticReturnList.innerHTML = rets
+          .map(
+            (mr) => `
+              <div class="log-item" style="padding:9px 12px;">
+                <div class="log-head">
+                  <span style="color:var(--sage);font-weight:600;">Receipt #${mr.parentTokenId} → ${esc(mr.downstreamBuyer)}</span>
+                  <span>novelty ${Math.round(mr.cryptographicNovelty * 100)}% · +${mr.reputationGain} rep · +${mr.influenceGain} inf</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-secondary);">${esc(mr.transformedUse)}</div>
+              </div>
+            `
+          )
+          .join("");
+      }
+    }
 
     // 5-stage progress cards
     stageList.innerHTML = ops.stages
@@ -766,6 +854,27 @@
         state = out.state;
         renderAll();
         showToast(`Observation folded (TVD shift ${out.basisShift}, H=${out.distribution.shannonEntropyBits.toFixed(2)} bits)`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  if (btnMemeticReturn) {
+    btnMemeticReturn.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const out = await apiPost("/api/sales/memetic-return", {
+          downstreamBuyer: "virtuals-acp-peer",
+          saleValueUsdc: 6,
+          transformedUse: `Transformed open relativity pathway into novel downstream agent contract sale (${new Date().toISOString().slice(11, 19)})`
+        });
+        state = out.state;
+        renderAll();
+        showToast(`Memetic return settled (${Math.round(out.memetic.cryptographicNovelty * 100)}% novelty · +${out.memetic.reputationGain} rep)`);
       } catch (err) {
         showToast(err.message);
       } finally {

@@ -255,7 +255,49 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ...]");
+  if (cmd === "sales") {
+    const out = await req("GET", "/api/sales/catalog");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "sell") {
+    const out = await req("POST", "/api/sales/close", {
+      offerId: flags.offer || "offer-prompt-pathway",
+      buyerActorId: flags.buyer || "openclaw-peer",
+      note: flags.note || ""
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      saleId: out.sale.saleId,
+      contractId: out.contract.contractId,
+      receiptTokenId: out.settlement?.tokenId || null,
+      equalViewCommitment: out.equalViewCommitment.commitmentHash,
+      sellerReputation: out.sellerReputation.score
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "memetic-return") {
+    const out = await req("POST", "/api/sales/memetic-return", {
+      parentTokenId: flags.token ? Number(flags.token) : undefined,
+      downstreamBuyer: flags.buyer || "virtuals-acp-peer",
+      saleValueUsdc: Number(flags.value || 6),
+      transformedUse: flags.use || "Transformed open contract pathway into downstream agent workflow sale with verified novelty"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      returnId: out.memetic.returnId,
+      novelty: out.memetic.cryptographicNovelty,
+      influenceGain: out.memetic.influenceGain,
+      reputationGain: out.memetic.reputationGain,
+      originReputation: out.originReputation.score,
+      promptBlockHeight: out.promptBlock?.height || null
+    }, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ...]");
   process.exit(1);
 }
 

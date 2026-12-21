@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Black Mirror Backend — Progress to Contract &amp; Unblock Feedback</title>
-  <meta name="description" content="Operator backend displaying live progress to contractual settlement, channel readiness, stall diagnostics, and an active feedback loop to unblock an unmoving agent business." />
+  <title>SlangStream Backend — Adaptive Reputation Contract Sales &amp; Duality Stream</title>
+  <meta name="description" content="SlangStream operator backend: origin-agent adaptive reputation contract sales, Equal-View Commitment, communal inference distribution, partial contract relativity, and Base L2 settlement." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23292420'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23f7f4ee'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,7 +17,7 @@
     <header class="top-bar">
       <div class="brand-group">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <h1 class="brand-title">Black Mirror · Backend</h1>
+          <h1 class="brand-title">SlangStream · Backend</h1>
           <span id="movement-pill" class="movement-pill UNMOVING">UNMOVING</span>
         </div>
         <div class="brand-meta">
@@ -34,6 +34,37 @@
     </header>
 
     <main class="ops-main">
+      <!-- 0. V1 Launch Wedge: Origin-Agent Adaptive Reputation Contract Sales & Memetic Return -->
+      <section class="ops-panel" aria-label="Origin Agent Sales and Adaptive Reputation">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">V1 Launch · Origin-Agent Adaptive Reputation &amp; Contract Sales</h2>
+            <p class="panel-subtitle">
+              Focused first agent (<code>live-agent</code>) selling starter agent-contract pathways under an <strong>Equal-View Commitment</strong> (<code>streamDistribution ⇄ userDistribution</code>), settling open pathways into ERC-721 receipts and rewarding memetic returns for cryptographic novelty &amp; inference influence.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-memetic-return" type="button" class="btn btn-primary btn-sm">Settle Memetic Return</button>
+            <a href="/api/sales/catalog" target="_blank" class="btn btn-sm" style="text-decoration:none;">Sales &amp; Rep JSON ↗</a>
+          </div>
+        </div>
+
+        <div id="sales-catalog-grid" class="stage-list" style="grid-template-columns:repeat(3,minmax(0,1fr));"></div>
+
+        <div class="ops-two-col">
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-label" style="margin:0;">Equal-View Commitment (Stream ⇄ User Unique Distribution)</div>
+            <pre id="equal-view-block" class="code-block"></pre>
+            <div class="section-label" style="margin:4px 0 0;">Recent Memetic Returns (Novelty &amp; Inference Influence)</div>
+            <div id="memetic-return-list" class="log-list"></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-label" style="margin:0;">Adaptive Reputation Ledger</div>
+            <div id="reputation-board" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 1. Progress to Contract Funnel -->
       <section class="ops-panel" aria-label="Progress to Contract">
         <div class="panel-header">

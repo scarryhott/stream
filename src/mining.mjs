@@ -28,6 +28,8 @@ export function mineConsentSettlement({
   injection,
   policy,
   grant,
+  equalViewCommitment,
+  openPathway,
   nextTokenId
 }) {
   // 1. Verify all Ed25519 signatures on the consent frame
@@ -69,7 +71,8 @@ export function mineConsentSettlement({
     frame.prevHash,
     frame.hash,
     policy.version,
-    frame.freeEnergyAfter
+    frame.freeEnergyAfter,
+    equalViewCommitment?.commitmentHash || "0x0"
   ].join("|");
 
   const { nonce, workDigest } = mineConsentWorkDigest(seed);
@@ -79,11 +82,22 @@ export function mineConsentSettlement({
   const stakeBonus = injection?.stakeUsdc ? Math.min(10, +(injection.stakeUsdc * 0.25).toFixed(2)) : 1.5;
   const miningCredit = +(10 + surpriseReduction * 120 + stakeBonus).toFixed(2);
 
-  // 4. Construct interoperable Base ERC-721 + x402 settlement receipt
+  // 4. Construct interoperable Base ERC-721 + x402 settlement receipt carrying the open relativity pathway
   const tokenId = nextTokenId;
   const contractAddr = "0xB1aCk00000000000000000000000000000008453";
   const nftUri = `eip155:8453/erc721/${contractAddr}/${tokenId}`;
   const x402Ref = `x402://base/${shortHex(workDigest, 12)}`;
+  const publicOrigin = (process.env.BM_PUBLIC_URL || "https://www.slangstream.com").replace(/\/$/, "");
+
+  const pathwayMeta = {
+    contractId: openPathway?.contractId || injection?.contractId || "ctr-slang-001",
+    settledRatioAfter: openPathway?.settledRatioAfter ?? 1,
+    remainingOpenRatio: openPathway?.remainingOpenRatio ?? 0,
+    relativityFrameHash: openPathway?.relativityFrameHash || frame.hash,
+    communalStreamUrl: `${publicOrigin}/api/communal/stream`,
+    partialReopenUrl: `${publicOrigin}/api/contracts/partial-reopen`,
+    memeticReturnUrl: `${publicOrigin}/api/sales/memetic-return`
+  };
 
   const settlement = {
     settlementId: `settle-${tokenId}`,
@@ -102,6 +116,15 @@ export function mineConsentSettlement({
     freeEnergyAfter: frame.freeEnergyAfter,
     surpriseReduction,
     verifiedSigners: verifiedActors,
+    equalViewCommitment: equalViewCommitment
+      ? {
+          commitmentHash: equalViewCommitment.commitmentHash,
+          streamDistributionHash: equalViewCommitment.streamDistributionHash,
+          userDistributionHash: equalViewCommitment.userDistributionHash,
+          viewAlignment: equalViewCommitment.viewAlignment
+        }
+      : null,
+    openRelativityPathway: pathwayMeta,
     proofOfConsentWork: {
       difficultyPrefix: POW_PREFIX,
       nonce,
@@ -120,9 +143,9 @@ export function mineConsentSettlement({
       nftUri,
       x402Ref,
       erc721Metadata: {
-        name: `Black Mirror Consent Settlement #${tokenId}`,
-        description: `Verifiable latent active-inference consent settlement (${injection?.pillar || "CONTRACT"}) anchored by ${authorizationMode}.`,
-        external_url: "http://localhost:8787",
+        name: `SlangStream Contract Receipt #${tokenId}`,
+        description: `Verifiable active-inference contract settlement (${injection?.pillar || "CONTRACT"}) carrying its Equal-View Commitment and open relativity continuation pathway.`,
+        external_url: publicOrigin,
         attributes: [
           { trait_type: "Pillar", value: injection?.pillar || "FULFILLMENT" },
           { trait_type: "Authorization", value: authorizationMode },
@@ -132,7 +155,10 @@ export function mineConsentSettlement({
           { trait_type: "Stake USDC", value: injection?.stakeUsdc ?? 0 },
           { trait_type: "Stream Seq", value: frame.seq },
           { trait_type: "Frame Hash", value: frame.hash },
-          { trait_type: "Work Digest", value: workDigest }
+          { trait_type: "Work Digest", value: workDigest },
+          { trait_type: "Equal-View Commitment", value: equalViewCommitment?.commitmentHash || "genesis" },
+          { trait_type: "Relativity Frame", value: pathwayMeta.relativityFrameHash },
+          { trait_type: "Open Remaining Ratio", value: pathwayMeta.remainingOpenRatio }
         ]
       }
     }

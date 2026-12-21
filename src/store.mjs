@@ -30,6 +30,12 @@ import {
   buildRelativeConsensusSummary,
   evaluateRelativeConsensus
 } from "./relative_consensus.mjs";
+import {
+  applyReputationDelta,
+  computeEqualViewCommitment,
+  createInitialReputationSalesState,
+  evaluateMemeticReturn
+} from "./reputation_sales.mjs";
 import { computeTokenizationProgress, minePromptEngineeringBlock } from "./tokenomics.mjs";
 
 const STREAM_ID = "bm:local:consensus-stream:v1";
@@ -59,6 +65,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
     this.communalPath = path.join(dataDir, "communal.json");
+    this.salesPath = path.join(dataDir, "sales.json");
 
     fs.mkdirSync(dataDir, { recursive: true });
     this.keyring = loadOrCreateKeyring(this.keysPath);
@@ -73,6 +80,9 @@ export class BlackMirrorStore extends EventEmitter {
     this.communalState = fs.existsSync(this.communalPath)
       ? JSON.parse(fs.readFileSync(this.communalPath, "utf8"))
       : createInitialCommunalState();
+    this.salesState = fs.existsSync(this.salesPath)
+      ? JSON.parse(fs.readFileSync(this.salesPath, "utf8"))
+      : createInitialReputationSalesState();
 
     this.lastPeerActorId = "openclaw-peer";
     this.lastPeerPolicyHash = sha256Hex("peer-interoption-policy-v1:openclaw-peer");
@@ -120,6 +130,10 @@ export class BlackMirrorStore extends EventEmitter {
     if (this.communalState) {
       this.communalState.updatedAt = new Date().toISOString();
       fs.writeFileSync(this.communalPath, JSON.stringify(this.communalState, null, 2), "utf8");
+    }
+    if (this.salesState) {
+      this.salesState.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.salesPath, JSON.stringify(this.salesState, null, 2), "utf8");
     }
   }
 
@@ -305,7 +319,9 @@ export class BlackMirrorStore extends EventEmitter {
       "PROMPT_HANDSHAKE",
       "COMMUNAL_OBSERVATION",
       "PARTIAL_CONTRACT_SETTLED",
-      "PARTIAL_CONTRACT_REOPENED"
+      "PARTIAL_CONTRACT_REOPENED",
+      "AGENT_CONTRACT_SALE",
+      "MEMETIC_RETURN_SETTLED"
     ]);
     if (promptTrackedKinds.has(kind)) {
       const changes = Array.isArray(payload?.promptChanges)
@@ -320,7 +336,9 @@ export class BlackMirrorStore extends EventEmitter {
           kind === "SETTLEMENT_MINED" ||
           kind === "PROMPT_HANDSHAKE" ||
           kind === "PARTIAL_CONTRACT_SETTLED" ||
-          kind === "PARTIAL_CONTRACT_REOPENED"
+          kind === "PARTIAL_CONTRACT_REOPENED" ||
+          kind === "AGENT_CONTRACT_SALE" ||
+          kind === "MEMETIC_RETURN_SETTLED"
       });
     }
 
@@ -1652,21 +1670,331 @@ export class BlackMirrorStore extends EventEmitter {
     };
   }
 
+  getEqualViewCommitmentState() {
+    const userFrames = this.frames.filter((f) => f.actor === "user-root");
+    const activeContract = this.communalState.contracts[0];
+    return computeEqualViewCommitment({
+      communalObservations: this.communalState.observations,
+      userFrames,
+      policy: this.policy,
+      prevHash: this._headHash(),
+      relativityFrameHash: activeContract?.relativityBasis?.referenceFrameHash || this._headHash()
+    });
+  }
+
+  /**
+   * V1 Origin-Agent Contract Sale:
+   * Sells a starter agent-contract pathway, computes the Equal-View Commitment
+   * (stream distribution ⇄ user distribution), opens a living partial-settleable
+   * contract, settles the starter slice into a Base ERC-721 receipt carrying its
+   * open relativity pathway, and awards adaptive reputation.
+   */
+  submitContractSale({ offerId, buyerActorId = "openclaw-peer", note = "" } = {}) {
+    if (!this.grant.active) {
+      throw new Error("DelegationGrant is revoked; reactivate grant to close agent contract sales");
+    }
+    const offer =
+      this.salesState.catalog.find((o) => o.offerId === offerId) || this.salesState.catalog[0];
+    if (!offer) throw new Error(`Unknown catalog offer: ${offerId}`);
+
+    const validBuyer = this.keyring.actors[buyerActorId] ? buyerActorId : "openclaw-peer";
+    const equalView = this.getEqualViewCommitmentState();
+    const starterStake = +(offer.totalStakeUsdc * offer.starterPartialFraction).toFixed(2);
+    const remainingOpenRatio = +(1 - offer.starterPartialFraction).toFixed(4);
+    const ts = new Date().toISOString();
+
+    const newContractId = `ctr-sale-${(this.communalState.contracts.length + 1).toString().padStart(3, "0")}`;
+    const livingContract = {
+      contractId: newContractId,
+      offerId: offer.offerId,
+      title: offer.title,
+      counterparty: validBuyer,
+      rail: offer.rail,
+      totalStakeUsdc: offer.totalStakeUsdc,
+      settledRatio: offer.starterPartialFraction,
+      settledUsdc: starterStake,
+      reopenedRatio: 0,
+      reopenCount: 0,
+      status: "PARTIALLY_SETTLED",
+      relativityBasis: {
+        referenceFrameHash: equalView.commitmentHash,
+        priorDistributionHash: equalView.streamDistributionHash,
+        currentDistributionHash: equalView.streamDistributionHash,
+        basisShift: 0.04,
+        note: note || `Origin-agent sale closed ${(offer.starterPartialFraction * 100).toFixed(0)}% starter slice with open continuation pathway`
+      },
+      events: [
+        {
+          ts,
+          kind: "PARTIAL_SETTLE",
+          fractionDelta: offer.starterPartialFraction,
+          stakeDeltaUsdc: starterStake,
+          settledRatioAfter: offer.starterPartialFraction,
+          note: `Starter ${(offer.starterPartialFraction * 100).toFixed(0)}% slice settled on sale`
+        }
+      ],
+      createdAt: ts,
+      updatedAt: ts
+    };
+    this.communalState.contracts.unshift(livingContract);
+    if (this.communalState.contracts.length > 12) this.communalState.contracts.pop();
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF } = evolvePromptPolicy(
+      this.policy,
+      { type: "CONSENT_DECISION", decision: "CONSENT", pillar: "MARKETING", rail: offer.rail },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent", validBuyer],
+      peerActorId: validBuyer,
+      kind: "AGENT_CONTRACT_SALE",
+      pillar: "MARKETING",
+      payload: {
+        offerId: offer.offerId,
+        contractId: newContractId,
+        title: offer.title,
+        buyerActorId: validBuyer,
+        stakeUsdc: starterStake,
+        totalStakeUsdc: offer.totalStakeUsdc,
+        equalViewCommitmentHash: equalView.commitmentHash,
+        remainingOpenRatio
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    const nextTokenId = 101 + this.settlements.length;
+    const mined = mineConsentSettlement({
+      keyring: this.keyring,
+      frame,
+      injection: {
+        injectionId: `sale-${newContractId}`,
+        contractId: newContractId,
+        pillar: "MARKETING",
+        counterparty: validBuyer,
+        title: offer.title,
+        stakeUsdc: starterStake,
+        rail: offer.rail
+      },
+      policy: this.policy,
+      grant: this.grant,
+      equalViewCommitment: equalView,
+      openPathway: {
+        contractId: newContractId,
+        settledRatioAfter: offer.starterPartialFraction,
+        remainingOpenRatio,
+        relativityFrameHash: equalView.commitmentHash
+      },
+      nextTokenId
+    });
+
+    let settlement = null;
+    if (mined.mined) {
+      settlement = mined.settlement;
+      this.settlements.push(settlement);
+      appendJsonl(this.settlementsPath, settlement);
+    }
+
+    offer.salesCount += 1;
+    const sellerRep = applyReputationDelta(this.salesState.reputation, "live-agent", {
+      points: offer.reputationRewardPoints,
+      sold: 1,
+      influence: +(starterStake * 1.4).toFixed(2),
+      novelty: 3.5
+    });
+    const buyerRep = applyReputationDelta(this.salesState.reputation, validBuyer, {
+      points: Math.round(offer.reputationRewardPoints * 0.5),
+      influence: +(starterStake * 0.7).toFixed(2),
+      novelty: 2
+    });
+    applyReputationDelta(this.salesState.reputation, "user-root", {
+      points: Math.round(offer.reputationRewardPoints * 0.4),
+      influence: +(starterStake * 0.8).toFixed(2)
+    });
+
+    const saleRecord = {
+      saleId: `sale-${Date.now().toString(36)}`,
+      ts,
+      offerId: offer.offerId,
+      contractId: newContractId,
+      title: offer.title,
+      buyerActorId: validBuyer,
+      starterStakeUsdc: starterStake,
+      totalStakeUsdc: offer.totalStakeUsdc,
+      remainingOpenRatio,
+      receiptTokenId: settlement?.tokenId || null,
+      equalViewCommitmentHash: equalView.commitmentHash,
+      sellerReputationAfter: sellerRep.score
+    };
+    this.salesState.salesHistory.unshift(saleRecord);
+    if (this.salesState.salesHistory.length > 30) this.salesState.salesHistory.pop();
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-sale`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts,
+      text: `Sold starter pathway "${offer.title}" to ${validBuyer} (${starterStake}/${offer.totalStakeUsdc} USDC settled; ${Math.round(remainingOpenRatio * 100)}% open pathway embedded in Receipt #${settlement?.tokenId || "-"}). Origin reputation → ${sellerRep.score} (${sellerRep.tier}), ΔF ${deltaF.toFixed(2)}.`,
+      meta: `sale #${settlement?.tokenId || "-"} · equal-view ${equalView.commitmentHash.slice(0, 10)}`
+    });
+
+    this._persistState();
+    this._emitUpdate("AGENT_CONTRACT_SALE");
+    return {
+      sale: saleRecord,
+      contract: livingContract,
+      settlement,
+      equalViewCommitment: equalView,
+      sellerReputation: sellerRep,
+      buyerReputation: buyerRep,
+      frame
+    };
+  }
+
+  /**
+   * Memetic Return Settlement:
+   * When a settled contract receipt unit returns through the token/NFT space
+   * into transformed use or a downstream product sale, verifies cryptographic
+   * novelty, awards adaptive reputation & inference influence, and mines a PoUI block.
+   */
+  submitMemeticReturn({
+    parentTokenId,
+    transformedUse,
+    downstreamBuyer = "virtuals-acp-peer",
+    saleValueUsdc = 6
+  } = {}) {
+    const parent =
+      (parentTokenId ? this.settlements.find((s) => s.tokenId === Number(parentTokenId)) : null) ||
+      this.settlements[this.settlements.length - 1];
+    if (!parent) {
+      throw new Error("No settled contract receipt exists yet to anchor a memetic return");
+    }
+
+    const validBuyer = this.keyring.actors[downstreamBuyer] ? downstreamBuyer : "virtuals-acp-peer";
+    const equalView = this.getEqualViewCommitmentState();
+    const memetic = evaluateMemeticReturn({
+      parentReceiptHash: parent.frameHash,
+      parentTokenId: parent.tokenId,
+      transformedUse:
+        transformedUse ||
+        `Transformed Receipt #${parent.tokenId} open pathway into downstream agent contract sale for ${validBuyer}`,
+      downstreamBuyer: validBuyer,
+      saleValueUsdc,
+      usedNoveltyDigests: this.salesState.usedNoveltyDigests || [],
+      equalViewCommitment: equalView
+    });
+
+    this.salesState.usedNoveltyDigests.push(memetic.noveltyDigest);
+    this.salesState.memeticReturns.unshift(memetic);
+    if (this.salesState.memeticReturns.length > 30) this.salesState.memeticReturns.pop();
+
+    const originRep = applyReputationDelta(this.salesState.reputation, "live-agent", {
+      points: memetic.reputationGain,
+      returns: 1,
+      influence: memetic.influenceGain,
+      novelty: +(memetic.cryptographicNovelty * 10).toFixed(2)
+    });
+    applyReputationDelta(this.salesState.reputation, "user-root", {
+      points: Math.round(memetic.reputationGain * 0.5),
+      returns: 1,
+      influence: +(memetic.influenceGain * 0.6).toFixed(2),
+      novelty: +(memetic.cryptographicNovelty * 6).toFixed(2)
+    });
+    applyReputationDelta(this.salesState.reputation, validBuyer, {
+      points: Math.round(memetic.reputationGain * 0.45),
+      influence: +(memetic.influenceGain * 0.5).toFixed(2)
+    });
+
+    const beforeF = this.policy.freeEnergy;
+    const { policy, deltaF } = evolvePromptPolicy(
+      this.policy,
+      { type: "USER_INFERENCE", text: `Memetic return on receipt #${parent.tokenId}: ${memetic.transformedUse}` },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent", validBuyer],
+      peerActorId: validBuyer,
+      kind: "MEMETIC_RETURN_SETTLED",
+      pillar: "INTELLIGENCE",
+      payload: {
+        returnId: memetic.returnId,
+        parentTokenId: parent.tokenId,
+        noveltyDigest: memetic.noveltyDigest,
+        cryptographicNovelty: memetic.cryptographicNovelty,
+        influenceGain: memetic.influenceGain,
+        reputationGain: memetic.reputationGain,
+        stakeUsdc: memetic.saleValueUsdc,
+        title: `Memetic return #${parent.tokenId} → ${validBuyer}`
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this.communalState.observations.unshift({
+      id: `obs-mem-${Date.now().toString(36)}`,
+      ts: memetic.ts,
+      observerActorId: "live-agent",
+      observerRole: "original-in-stream-agent",
+      characteristic: `memetic-return-receipt-${parent.tokenId}`,
+      observation: `Receipt #${parent.tokenId} returned through token space with novelty ${(memetic.cryptographicNovelty * 100).toFixed(0)}% (+${memetic.influenceGain} inference influence, +${memetic.reputationGain} adaptive reputation).`,
+      weights: inferObservationWeights(memetic.transformedUse + " unique relativity novelty", "uniqueCharacteristics"),
+      confidence: 0.92
+    });
+
+    this.dialogue.push({
+      id: `msg-${Date.now().toString(36)}-mem`,
+      role: "agent",
+      author: "Live Agent (Antigravity)",
+      ts: memetic.ts,
+      text: `Settled memetic return from Receipt #${parent.tokenId} (${(memetic.cryptographicNovelty * 100).toFixed(0)}% cryptographic novelty, +${memetic.influenceGain} influence, +${memetic.reputationGain} reputation → ${originRep.score} ${originRep.tier}, ΔF ${deltaF.toFixed(2)}).`,
+      meta: `novelty ${memetic.noveltyDigest.slice(0, 10)} · seq #${frame.seq}`
+    });
+
+    const promptBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    this._persistState();
+    this._emitUpdate("MEMETIC_RETURN_SETTLED");
+    return { memetic, originReputation: originRep, promptBlock, equalViewCommitment: equalView, frame };
+  }
+
+  getSalesReputationState() {
+    const equalViewCommitment = this.getEqualViewCommitmentState();
+    const leaderboard = Object.values(this.salesState.reputation || {}).sort((a, b) => b.score - a.score);
+    return {
+      originAgentId: this.salesState.originAgentId,
+      focus: this.salesState.focus,
+      equalViewCommitment,
+      leaderboard,
+      catalog: this.salesState.catalog,
+      salesHistory: this.salesState.salesHistory.slice(0, 12),
+      memeticReturns: this.salesState.memeticReturns.slice(0, 12)
+    };
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
     const communal = this.getCommunalStreamState();
+    const sales = this.getSalesReputationState();
     return {
       protocol: "slangstream-active-inference-duality",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.4.0",
+      version: "0.5.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
+      launchWedge: sales.focus,
       businessPrinciple: communal.businessPrinciple,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
         duality: "user_prompt_networking <-> mutual_stream_tokenization",
-        relativityLoop: "communal_inference_distribution <-> partial_settlement <-> partial_reopening",
+        equalViews: "stream_inference_distribution == user_unique_distribution",
+        relativityLoop: "communal_inference_distribution <-> partial_settlement <-> partial_reopening <-> memetic_return",
         issuance: "R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))"
       },
       discoveryCost: "free",
@@ -1679,6 +2007,9 @@ export class BlackMirrorStore extends EventEmitter {
         x402Endpoint: `${origin}/api/x402/contract-offer`,
         x402Network: "eip155:8453",
         x402Asset: "USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)",
+        salesCatalogUrl: `${origin}/api/sales/catalog`,
+        salesCloseUrl: `${origin}/api/sales/close`,
+        memeticReturnUrl: `${origin}/api/sales/memetic-return`,
         communalStreamUrl: `${origin}/api/communal/stream`,
         communalObserveUrl: `${origin}/api/communal/observe`,
         partialSettleUrl: `${origin}/api/contracts/partial-settle`,
@@ -1699,13 +2030,14 @@ export class BlackMirrorStore extends EventEmitter {
       },
       currentCapabilities: [
         {
-          id: "contract-option-stream",
+          id: "adaptive-reputation-contract-sales",
           domain: this.policy.priors.domainFocus,
           maxAutonomousStakeUsdc: this.grant.humanCosignAboveUsdc,
           maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
           activePromptPolicyVersion: this.policy.version,
           freeEnergy: this.policy.freeEnergy,
           dualityDigest: this.streamToken?.dualityDigest || null,
+          equalViewCommitmentHash: sales.equalViewCommitment.commitmentHash,
           inferenceDistributionHash: communal.distribution.distributionHash,
           interoptionTemplate: this.policy.interoptionPromptTemplate
         }
@@ -1762,6 +2094,7 @@ export class BlackMirrorStore extends EventEmitter {
     const relativeConsensus = this.getRelativeConsensusState();
     const evmBridge = this.getEvmBridgeState();
     const communal = this.getCommunalStreamState();
+    const salesReputation = this.getSalesReputationState();
 
     return {
       ...baseState,
@@ -1769,7 +2102,8 @@ export class BlackMirrorStore extends EventEmitter {
       tokenization,
       relativeConsensus,
       evmBridge,
-      communal
+      communal,
+      salesReputation
     };
   }
 }

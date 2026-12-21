@@ -246,6 +246,33 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "GET" && pathname === "/api/real-sales") {
+    return sendJson(res, 200, store.getRealSalesState());
+  }
+
+  if (req.method === "POST" && pathname === "/api/real-sales/intake") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitRealSalesEvent({
+        ...body,
+        eventType: "CONTRACT_REQUEST"
+      });
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/real-sales/event") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitRealSalesEvent(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
   if (req.method === "POST" && pathname === "/api/user/infer") {
     try {
       const body = await readJsonBody(req);
@@ -484,6 +511,7 @@ const server = http.createServer(async (req, res) => {
   let relPath = pathname.replace(/^\/+/, "");
   if (pathname === "/") relPath = "index.html";
   if (pathname === "/backend" || pathname === "/ops") relPath = "backend.html";
+  if (pathname === "/join") relPath = "join.html";
   const safePath = path.normalize(path.join(PUBLIC_DIR, relPath));
   if (!safePath.startsWith(PUBLIC_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

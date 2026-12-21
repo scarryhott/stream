@@ -297,7 +297,34 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ...]");
+  if (cmd === "real-sales") {
+    const out = await req("GET", "/api/real-sales");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "log-sales") {
+    const out = await req("POST", "/api/real-sales/event", {
+      eventType: flags.type || "OUTREACH_SENT",
+      channel: flags.channel || "bluesky",
+      prospect: flags.prospect || "anonymous",
+      contact: flags.contact || "",
+      summary: flags.summary || "",
+      objection: flags.objection || "",
+      budgetUsdc: flags.budget !== undefined ? Number(flags.budget) : null,
+      wantsReputationPathing: flags.reputation === "true"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      eventId: out.event.id,
+      eventType: out.event.eventType,
+      seq: out.frame.seq,
+      realSalesSummary: out.realSales
+    }, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ... | real-sales | log-sales ...]");
   process.exit(1);
 }
 

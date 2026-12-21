@@ -59,6 +59,17 @@
   const equalViewBlock = document.getElementById("equal-view-block");
   const memeticReturnList = document.getElementById("memetic-return-list");
   const reputationBoard = document.getElementById("reputation-board");
+  const realSalesKpis = document.getElementById("real-sales-kpis");
+  const realSalesForm = document.getElementById("real-sales-form");
+  const rsEventType = document.getElementById("rs-event-type");
+  const rsChannel = document.getElementById("rs-channel");
+  const rsProspect = document.getElementById("rs-prospect");
+  const rsBudget = document.getElementById("rs-budget");
+  const rsSummary = document.getElementById("rs-summary");
+  const rsObjection = document.getElementById("rs-objection");
+  const rsRepOptin = document.getElementById("rs-rep-optin");
+  const realSalesRequests = document.getElementById("real-sales-requests");
+  const realSalesObjections = document.getElementById("real-sales-objections");
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
@@ -130,6 +141,88 @@
     progressTelemetry.textContent = `seq #${state.headSeq} · policy v${m.promptVersion} · F=${m.freeEnergy.toFixed(2)} · ${m.minedSettlements} mined · ${ops.externalParticipants} external`;
     progressFill.style.width = `${ops.progressPercent}%`;
     progressTrack.setAttribute("aria-valuenow", String(ops.progressPercent));
+
+    // Real-World Sales Data & Open-Stream Feedback Loop (strictly real-only)
+    const rs = state.realSales;
+    if (rs && realSalesKpis) {
+      const c = rs.counts || {};
+      const kpis = [
+        { label: "Outreach Sent", val: c.outreachSent || 0, sub: rs.replyRatePercent !== null ? `${rs.replyRatePercent}% reply` : "real outbound" },
+        { label: "Prospect Replies", val: c.prospectReplies || 0, sub: "external humans/agents" },
+        { label: "Real Objections", val: c.objections || 0, sub: "feeds prompt policy" },
+        { label: "Inbound /join", val: c.contractRequests || 0, sub: "real requests" },
+        { label: "Real Settled", val: c.realSettlements || 0, sub: rs.closeRatePercent !== null ? `${rs.closeRatePercent}% close` : "external deals" },
+        { label: "Real Volume", val: `$${Number(rs.realSettledVolumeUsdc || 0).toFixed(2)}`, sub: "USDC settled" }
+      ];
+      realSalesKpis.innerHTML = kpis
+        .map(
+          (k) => `
+            <div class="stage-card" style="padding:10px 12px;">
+              <div style="font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-muted);">${esc(k.label)}</div>
+              <div style="font-family:var(--font-serif);font-size:24px;line-height:1.15;color:var(--ink);margin:4px 0 2px;">${esc(k.val)}</div>
+              <div style="font-size:11px;color:var(--ink-secondary);">${esc(k.sub)}</div>
+            </div>
+          `
+        )
+        .join("");
+
+      const reqs = rs.openRequests || [];
+      if (!reqs.length) {
+        realSalesRequests.innerHTML = `<div class="log-item" style="color:var(--ink-muted);">0 real inbound contract requests yet. Share <strong>/join</strong> on Bluesky, OpenClaw, or Moltbook to capture your first real buyer.</div>`;
+      } else {
+        realSalesRequests.innerHTML = reqs
+          .slice(0, 6)
+          .map(
+            (r) => `
+              <div class="log-item" style="padding:9px 12px;">
+                <div class="log-head">
+                  <span style="color:var(--ink);font-weight:600;">${esc(r.prospect)} · ${esc(r.direction === "offer_capability" ? "Offering Agent" : "Needs Fulfillment")}</span>
+                  <span style="color:var(--sage);font-weight:600;">${r.budgetUsdc !== null ? `${r.budgetUsdc} USDC` : "TBD"}</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--ink-secondary);margin-top:2px;">${esc(r.summary)}</div>
+                <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);margin-top:3px;">
+                  ${esc(r.channel)}${r.contact ? ` · ${esc(r.contact)}` : ""}${r.wantsReputationPathing ? " · +rep/pathing opt-in" : ""} · ${esc((r.ts || "").slice(0, 16).replace("T", " "))}
+                </div>
+              </div>
+            `
+          )
+          .join("");
+      }
+
+      const objs = rs.topObjections || [];
+      const recents = (rs.recentEvents || []).slice(0, 5);
+      if (!objs.length && !recents.length) {
+        realSalesObjections.innerHTML = `<div class="log-item" style="color:var(--ink-muted);">0 real objections or outreach events logged yet. Every real reply or objection you log here feeds directly into the open stream.</div>`;
+      } else {
+        const objHtml = objs
+          .map(
+            (o) => `
+              <div class="log-item" style="padding:8px 12px;border-left:3px solid var(--rust);">
+                <div class="log-head">
+                  <span style="color:var(--rust);font-weight:600;">OBJECTION ×${o.count}</span>
+                  <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">active feedback</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--ink);">${esc(o.text)}</div>
+              </div>
+            `
+          )
+          .join("");
+        const recHtml = recents
+          .map(
+            (e) => `
+              <div class="log-item" style="padding:8px 12px;">
+                <div class="log-head">
+                  <span style="font-family:var(--font-mono);font-size:11px;font-weight:600;color:var(--ink);">${esc(e.eventType)} · ${esc(e.channel)}</span>
+                  <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${esc(e.prospect)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-secondary);">${esc(e.summary)}</div>
+              </div>
+            `
+          )
+          .join("");
+        realSalesObjections.innerHTML = objHtml + recHtml;
+      }
+    }
 
     // V1 Launch Wedge: Origin-Agent Adaptive Reputation & Contract Sales
     const sales = state.salesReputation;
@@ -875,6 +968,43 @@
         state = out.state;
         renderAll();
         showToast(`Memetic return settled (${Math.round(out.memetic.cryptographicNovelty * 100)}% novelty · +${out.memetic.reputationGain} rep)`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  if (realSalesForm) {
+    realSalesForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const summary = rsSummary.value.trim();
+      const objection = rsObjection.value.trim();
+      if (!summary && !objection) {
+        showToast("Enter what happened or the real prospect objection first.");
+        return;
+      }
+      busy = true;
+      try {
+        const out = await apiPost("/api/real-sales/event", {
+          eventType: rsEventType.value,
+          channel: rsChannel.value,
+          prospect: rsProspect.value.trim() || "anonymous",
+          budgetUsdc: rsBudget.value !== "" ? Number(rsBudget.value) : null,
+          summary,
+          objection,
+          wantsReputationPathing: rsRepOptin.checked
+        });
+        rsProspect.value = "";
+        rsBudget.value = "";
+        rsSummary.value = "";
+        rsObjection.value = "";
+        rsRepOptin.checked = false;
+        state = out.state;
+        renderAll();
+        showToast(`Logged real ${out.event.eventType} into open stream (seq #${out.frame.seq})`);
       } catch (err) {
         showToast(err.message);
       } finally {

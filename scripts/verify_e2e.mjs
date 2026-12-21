@@ -198,6 +198,48 @@ try {
     /duplicate|novelty/i
   );
 
+  // 6e. Verify real-world sales intake & open-stream feedback loop (strictly separated from simulated runs)
+  assert.equal(store.getRealSalesState().totalEvents, 0);
+  const rsLead = store.submitRealSalesEvent({
+    eventType: "CONTRACT_REQUEST",
+    channel: "join_web",
+    prospect: "real-openclaw-operator",
+    contact: "@realop.bsky.social",
+    direction: "need_fulfillment",
+    summary: "Need autonomous PR triage agent settled on Base USDC",
+    budgetUsdc: 45,
+    wantsReputationPathing: true
+  });
+  assert.equal(rsLead.event.eventType, "CONTRACT_REQUEST");
+  assert.equal(store.getRealSalesState().counts.contractRequests, 1);
+  assert.equal(store.getRealSalesState().openRequests.length, 1);
+
+  const rsObj = store.submitRealSalesEvent({
+    eventType: "OBJECTION",
+    channel: "bluesky",
+    prospect: "skeptical-builder",
+    summary: "Asked why not just pay directly with USDC invoice",
+    objection: "Needs verifiable delivery proof before escrow releases"
+  });
+  assert.equal(rsObj.event.eventType, "OBJECTION");
+  assert.equal(store.getRealSalesState().counts.objections, 1);
+  assert.equal(store.getRealSalesState().topObjections.length, 1);
+
+  const rsSettle = store.submitRealSalesEvent({
+    eventType: "REAL_SETTLEMENT",
+    channel: "openclaw",
+    prospect: "real-openclaw-operator",
+    summary: "Settled first external PR triage contract on Base",
+    budgetUsdc: 45
+  });
+  assert.equal(rsSettle.event.eventType, "REAL_SETTLEMENT");
+  const finalRealSales = store.getRealSalesState();
+  assert.equal(finalRealSales.counts.realSettlements, 1);
+  assert.equal(finalRealSales.realSettledVolumeUsdc, 45);
+  assert.equal(finalRealSales.closeRatePercent, 100);
+  const clawhubChannel = store.opsState.channels.find((c) => c.id === "clawhub");
+  assert.ok(clawhubChannel && clawhubChannel.count >= 1, "Real sales settlement should increment channel counter");
+
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
@@ -238,6 +280,8 @@ try {
         originReputationScore: memRet.originReputation.score,
         equalViewAlignment: finalSales.equalViewCommitment.viewAlignment,
         memeticNovelty: memRet.memetic.cryptographicNovelty,
+        realSalesEvents: finalRealSales.totalEvents,
+        realSettledVolumeUsdc: finalRealSales.realSettledVolumeUsdc,
         evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,

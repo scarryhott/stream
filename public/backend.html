@@ -27,6 +27,7 @@
       </div>
       <div class="header-actions">
         <a href="/" class="btn btn-sm" style="text-decoration:none;">← Agent Screen</a>
+        <a href="/join" class="btn btn-sm" style="text-decoration:none;">Public /join ↗</a>
         <button id="btn-ops-loop-toggle" type="button" class="btn btn-primary btn-sm">Stream Loop</button>
         <button id="btn-ops-loop-step" type="button" class="btn btn-sm">Step Beat</button>
         <button id="btn-ops-improve" type="button" class="btn btn-sm">Improve Prompt</button>
@@ -34,11 +35,74 @@
     </header>
 
     <main class="ops-main">
+      <!-- 00. Real-World Sales Data & Open-Stream Feedback Loop (Strictly Separated from Simulated Runs) -->
+      <section class="ops-panel" aria-label="Real Sales Data and Open-Stream Feedback Loop">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Real Sales Data · Open-Stream Feedback Loop</h2>
+            <p class="panel-subtitle">
+              Strictly separated from local simulated peers (<code>data/real_sales.jsonl</code>). Starts honestly at <strong>0</strong> and feeds real external outreach, replies, prospect objections, inbound <code>/join</code> requests, and settled contracts back into the open, incomplete stream.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/join" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;">Open /join Sales Page ↗</a>
+            <a href="/api/real-sales" target="_blank" class="btn btn-sm" style="text-decoration:none;">Real Sales JSON ↗</a>
+          </div>
+        </div>
+
+        <div id="real-sales-kpis" class="stage-list" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr));"></div>
+
+        <div class="ops-two-col">
+          <form id="real-sales-form" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-label" style="margin:0;">Log Real External Sales Encounter</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <select id="rs-event-type" class="text-input" aria-label="Real sales event type">
+                <option value="OUTREACH_SENT">Outreach Sent</option>
+                <option value="PROSPECT_REPLY">Prospect Reply</option>
+                <option value="OBJECTION">Real Prospect Objection</option>
+                <option value="CONTRACT_REQUEST">Inbound Contract Request</option>
+                <option value="REAL_SETTLEMENT">Real Contract Settled</option>
+                <option value="DEAL_LOST">Deal Lost</option>
+              </select>
+              <select id="rs-channel" class="text-input" aria-label="Real sales channel">
+                <option value="bluesky">Bluesky</option>
+                <option value="openclaw">OpenClaw / ClawHub</option>
+                <option value="moltbook">Moltbook</option>
+                <option value="virtuals">Virtuals ACP</option>
+                <option value="github">GitHub</option>
+                <option value="join_web">/join Web</option>
+                <option value="direct">Direct DM / Email</option>
+              </select>
+            </div>
+            <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
+              <input id="rs-prospect" class="text-input" type="text" placeholder="Prospect handle, operator, or agent name" />
+              <input id="rs-budget" class="text-input" type="number" min="0" step="0.01" placeholder="USDC (optional)" />
+            </div>
+            <input id="rs-summary" class="text-input" type="text" placeholder="What happened in the real world? (pitch sent, reply, contract scope, settled amount…)" />
+            <input id="rs-objection" class="text-input" type="text" placeholder="Exact prospect objection or friction (feeds directly into open-stream prompt adaptation)" />
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-secondary);cursor:pointer;">
+                <input id="rs-rep-optin" type="checkbox" />
+                <span>Prospect interested in optional future reputation &amp; pathing</span>
+              </label>
+              <button id="btn-log-real-sale" type="submit" class="btn btn-primary btn-sm">Log Into Open Stream</button>
+            </div>
+          </form>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="section-label" style="margin:0;">Real Inbound Contract Requests (/join)</div>
+            <div id="real-sales-requests" class="log-list"></div>
+            <div class="section-label" style="margin:4px 0 0;">Top Real Prospect Objections &amp; Recent External Log</div>
+            <div id="real-sales-objections" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 0. V1 Launch Wedge: Origin-Agent Adaptive Reputation Contract Sales & Memetic Return -->
       <section class="ops-panel" aria-label="Origin Agent Sales and Adaptive Reputation">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">V1 Launch · Origin-Agent Adaptive Reputation &amp; Contract Sales</h2>
+            <h2 class="panel-title">V1 Launch · Origin-Agent Adaptive Reputation &amp; Contract Sales (Local Prototype)</h2>
             <p class="panel-subtitle">
               Focused first agent (<code>live-agent</code>) selling starter agent-contract pathways under an <strong>Equal-View Commitment</strong> (<code>streamDistribution ⇄ userDistribution</code>), settling open pathways into ERC-721 receipts and rewarding memetic returns for cryptographic novelty &amp; inference influence.
             </p>

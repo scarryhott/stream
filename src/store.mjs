@@ -25,6 +25,7 @@ import {
   extractSignalsFromUserText,
   synthesizeLatentInjection
 } from "./prompt_engine.mjs";
+import { createRealSalesEvent, summarizeRealSalesData } from "./real_sales.mjs";
 import {
   adjudicateOptimisticChallenge,
   buildRelativeConsensusSummary,
@@ -62,6 +63,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.promptStreamPath = path.join(dataDir, "prompt_stream.jsonl");
     this.promptBlocksPath = path.join(dataDir, "prompt_blocks.jsonl");
     this.challengesPath = path.join(dataDir, "challenges.jsonl");
+    this.realSalesPath = path.join(dataDir, "real_sales.jsonl");
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
     this.communalPath = path.join(dataDir, "communal.json");
@@ -74,6 +76,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.publicPromptStream = readJsonl(this.promptStreamPath);
     this.promptBlocks = readJsonl(this.promptBlocksPath);
     this.challenges = readJsonl(this.challengesPath);
+    this.realSalesEvents = readJsonl(this.realSalesPath);
     this.opsState = fs.existsSync(this.opsPath)
       ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
       : createInitialOpsState();
@@ -1977,6 +1980,124 @@ export class BlackMirrorStore extends EventEmitter {
     };
   }
 
+  /**
+   * Records a REAL external sales encounter (inbound /join request, outbound
+   * outreach, prospect reply, objection, or closed real settlement) and feeds
+   * it directly into the open stream's feedback loop.
+   */
+  submitRealSalesEvent(input = {}) {
+    const event = createRealSalesEvent(input);
+    this.realSalesEvents.push(event);
+    appendJsonl(this.realSalesPath, event);
+
+    // Update real external channel counts on genuine inbound requests or replies
+    const chMap = {
+      openclaw: "clawhub",
+      clawhub: "clawhub",
+      virtuals: "virtuals",
+      moltbook: "moltbook",
+      github: "github",
+      bluesky: "bluesky"
+    };
+    const mappedChannelId = chMap[event.channel];
+    if (mappedChannelId && (event.eventType === "CONTRACT_REQUEST" || event.eventType === "REAL_SETTLEMENT")) {
+      const ch = this.opsState.channels.find((c) => c.id === mappedChannelId);
+      if (ch) {
+        ch.count = (Number(ch.count) || 0) + 1;
+        if (ch.status === "not_started" || ch.status === "queued_unauthorized") {
+          ch.status = "live";
+        }
+      }
+    }
+
+    const beforeF = this.policy.freeEnergy;
+    const feedbackText = event.objection
+      ? `Real prospect objection (${event.channel}): ${event.objection}. Context: ${event.summary}`
+      : `Real sales event [${event.eventType}] (${event.channel}): ${event.summary}`;
+
+    const { policy, deltaF, changes } = evolvePromptPolicy(
+      this.policy,
+      {
+        type: event.eventType === "OBJECTION" || event.eventType === "DEAL_LOST" ? "OPERATOR_FEEDBACK" : "USER_INFERENCE",
+        category: event.eventType === "OBJECTION" ? "OFFER_FRICTION" : "COLD_START_DISTRIBUTION",
+        text: feedbackText
+      },
+      this._nextSeq()
+    );
+    this.policy = policy;
+
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "REAL_SALES_FEEDBACK",
+      pillar: event.eventType === "REAL_SETTLEMENT" ? "FULFILLMENT" : "MARKETING",
+      payload: {
+        realSalesId: event.id,
+        eventType: event.eventType,
+        channel: event.channel,
+        prospect: event.prospect,
+        budgetUsdc: event.budgetUsdc,
+        objection: event.objection,
+        wantsReputationPathing: event.wantsReputationPathing,
+        promptChanges: changes
+      },
+      freeEnergyBefore: beforeF,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    // Fold genuine external observation into communal distribution
+    this.communalState.observations.unshift({
+      id: `obs-rs-${Date.now().toString(36)}`,
+      ts: event.ts,
+      observerActorId: "user-root",
+      observerRole: "external-sales-reality",
+      characteristic: `real-sales-${event.eventType.toLowerCase()}`,
+      observation: event.objection
+        ? `[${event.channel}] Objection from ${event.prospect}: ${event.objection}`
+        : `[${event.channel}] ${event.eventType} (${event.prospect}): ${event.summary}`,
+      weights: inferObservationWeights(feedbackText, event.eventType),
+      confidence: 0.94
+    });
+
+    // If a real inbound /join contract request arrived, surface it cleanly on the main screen
+    if (event.eventType === "CONTRACT_REQUEST") {
+      const stake = Number(event.budgetUsdc) || 0;
+      this.activeInjection = {
+        injectionId: `lead-${event.id}`,
+        pillar: "MARKETING",
+        counterparty: "openclaw-peer",
+        networkLabel: `REAL LEAD · ${event.channel.toUpperCase()}`,
+        title: `Inbound contract request · ${event.prospect}`,
+        summary: `${event.summary.slice(0, 120)}${event.contact ? ` (Contact: ${event.contact})` : ""}`,
+        stakeUsdc: stake,
+        stakeDisplay: stake > 0 ? `${stake} USDC` : "Scope TBD",
+        rail: "x402",
+        predictedDeltaF: deltaF,
+        promptVersion: this.policy.version,
+        requiresHumanCosign: true,
+        isRealExternalLead: true,
+        createdAt: event.ts
+      };
+
+      this.dialogue.push({
+        id: `msg-${Date.now().toString(36)}-lead`,
+        role: "agent",
+        author: "Live Agent (Antigravity)",
+        ts: event.ts,
+        text: `New real inbound contract request from ${event.prospect} via ${event.channel}: "${event.summary.slice(0, 110)}". Folded into open sales feedback loop (policy v${this.policy.version}).`,
+        meta: `real lead · seq #${frame.seq}`
+      });
+    }
+
+    this._persistState();
+    this._emitUpdate("REAL_SALES_FEEDBACK");
+    return { event, frame, deltaF, policy: this.policy };
+  }
+
+  getRealSalesState() {
+    return summarizeRealSalesData(this.realSalesEvents);
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
     const communal = this.getCommunalStreamState();
@@ -1984,24 +2105,24 @@ export class BlackMirrorStore extends EventEmitter {
     return {
       protocol: "slangstream-active-inference-duality",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.5.0",
+      version: "0.6.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
-      launchWedge: sales.focus,
+      launchWedge: "Settle real agent contracts now (2% fee on settled work) + optional future adaptive reputation & pathing",
       businessPrinciple: communal.businessPrinciple,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
-        duality: "user_prompt_networking <-> mutual_stream_tokenization",
-        equalViews: "stream_inference_distribution == user_unique_distribution",
-        relativityLoop: "communal_inference_distribution <-> partial_settlement <-> partial_reopening <-> memetic_return",
-        issuance: "R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))"
+        openProtocol: "real_external_sales_data <-> open_stream_feedback_loop"
       },
       discoveryCost: "free",
       settlementFeeModel: "2%-fee-on-settled-contract",
       dividendStatus: "proposed-staged-pending-legal-review",
       tokenPrototypeStatus: "SLANG-PROTO testnet prototype + Base Solidity contracts ready for Sepolia",
       interoperability: {
+        joinContractPageUrl: `${origin}/join`,
+        realSalesIntakeUrl: `${origin}/api/real-sales/intake`,
+        realSalesSummaryUrl: `${origin}/api/real-sales`,
         openclawSkillUrl: `${origin}/api/skill`,
         virtualsAcpStandard: "ERC-8183",
         x402Endpoint: `${origin}/api/x402/contract-offer`,
@@ -2030,7 +2151,7 @@ export class BlackMirrorStore extends EventEmitter {
       },
       currentCapabilities: [
         {
-          id: "adaptive-reputation-contract-sales",
+          id: "real-contract-settlement-intake",
           domain: this.policy.priors.domainFocus,
           maxAutonomousStakeUsdc: this.grant.humanCosignAboveUsdc,
           maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
@@ -2095,6 +2216,7 @@ export class BlackMirrorStore extends EventEmitter {
     const evmBridge = this.getEvmBridgeState();
     const communal = this.getCommunalStreamState();
     const salesReputation = this.getSalesReputationState();
+    const realSales = this.getRealSalesState();
 
     return {
       ...baseState,
@@ -2103,7 +2225,8 @@ export class BlackMirrorStore extends EventEmitter {
       relativeConsensus,
       evmBridge,
       communal,
-      salesReputation
+      salesReputation,
+      realSales
     };
   }
 }

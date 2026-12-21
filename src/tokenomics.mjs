@@ -1,11 +1,11 @@
 import { sha256Hex, verifyMutualStreamToken } from "./crypto.mjs";
+import { computeProtocolFeeUsdc } from "./relative_consensus.mjs";
 
 /**
  * Stream Duality Tokenization & Minable Public Prompt-Engineering Chain.
  *
- * Tracks the progression from co-signed MutualStreamTokens and public
- * prompt-engineering improvements toward a verifiable Proof-of-Useful-Inference
- * minable cryptocurrency prototype (SLANG-PROTO).
+ * Implements contract-based issuance coupled to relative consensus:
+ *   R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))
  *
  * Compliance invariant: Clearly labeled as a local/testnet prototype emission
  * ledger; mainnet token launch & dividend distribution remain gated behind
@@ -14,8 +14,10 @@ import { sha256Hex, verifyMutualStreamToken } from "./crypto.mjs";
 
 const PROMPT_POW_PREFIX = "0x00";
 const MAX_SUPPLY = 21_000_000;
-const INITIAL_BLOCK_REWARD = 50;
-const HALVING_INTERVAL = 210; // Prototype halving cadence for observable emission dynamics
+const INITIAL_BLOCK_CAP = 50; // R_cap(h=1)
+const HALVING_INTERVAL = 210; // Prototype halving cadence
+const EMISSION_MULTIPLIER_K = 120; // k: token units per USDC protocol fee before alignment & trust weighting
+const ALIGNMENT_ALPHA = 8.0; // alpha: epistemic Free Energy reduction multiplier
 
 function minePromptWorkDigest(seedInput) {
   let nonce = 0;
@@ -29,12 +31,22 @@ function minePromptWorkDigest(seedInput) {
   return { nonce, workDigest: sha256Hex(`${seedInput}:fallback`) };
 }
 
-export function computeBlockReward(height, surpriseReduction = 0) {
+export function computeEpochCap(height) {
   const halvings = Math.floor(Math.max(0, height - 1) / HALVING_INTERVAL);
-  const base = INITIAL_BLOCK_REWARD / Math.pow(2, halvings);
-  // Efficiency multiplier rewards measurable Free Energy reduction (0.5x .. 1.5x)
-  const efficiencyFactor = Math.min(1.5, Math.max(0.5, 0.75 + Number(surpriseReduction || 0) * 6));
-  return +Math.max(0.01, base * efficiencyFactor).toFixed(4);
+  return +Math.max(0.01, INITIAL_BLOCK_CAP / Math.pow(2, halvings)).toFixed(4);
+}
+
+/**
+ * Contract-based duality emission formula:
+ *   R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))
+ */
+export function computeBlockReward(height, surpriseReduction = 0, { feeUsdc = 0.18, tauRel = 0.72 } = {}) {
+  const cap = computeEpochCap(height);
+  const fee = Math.max(0.01, Number(feeUsdc) || 0.05);
+  const deltaF = Math.max(0, Number(surpriseReduction) || 0);
+  const trust = Math.max(0, Math.min(1, Number(tauRel) ?? 0.5));
+  const raw = EMISSION_MULTIPLIER_K * fee * (1 + ALIGNMENT_ALPHA * deltaF) * trust;
+  return +Math.min(cap, Math.max(0, raw)).toFixed(4);
 }
 
 /**
@@ -50,6 +62,8 @@ export function minePromptEngineeringBlock({
   mutualToken,
   policy,
   publicPromptEntry,
+  relativeConsensus,
+  stakeUsdc = 0,
   reason
 }) {
   const tokenCheck = verifyMutualStreamToken(keyring, mutualToken);
@@ -61,17 +75,22 @@ export function minePromptEngineeringBlock({
   }
 
   const surpriseReduction = Math.max(0, +(frame.freeEnergyBefore - frame.freeEnergyAfter).toFixed(4));
+  const feeUsdc = computeProtocolFeeUsdc(stakeUsdc);
+  const tauRel = relativeConsensus?.tauRel ?? 0.65;
+  const epochCap = computeEpochCap(height);
+
   const seed = [
     prevBlockHash,
     height,
     frame.hash,
     mutualToken.dualityDigest,
     policy.version,
-    surpriseReduction
+    surpriseReduction,
+    tauRel
   ].join("|");
 
   const { nonce, workDigest } = minePromptWorkDigest(seed);
-  const rewardUnits = computeBlockReward(height, surpriseReduction);
+  const rewardUnits = computeBlockReward(height, surpriseReduction, { feeUsdc, tauRel });
 
   const blockBody = {
     height,
@@ -90,6 +109,7 @@ export function minePromptEngineeringBlock({
     freeEnergyAfter: frame.freeEnergyAfter,
     surpriseReduction,
     publicPromptEntryId: publicPromptEntry?.id || null,
+    relativeConsensus: relativeConsensus || { tauRel, tauRelBps: Math.round(tauRel * 10000) },
     proofOfUsefulInference: {
       difficultyPrefix: PROMPT_POW_PREFIX,
       nonce,
@@ -99,6 +119,13 @@ export function minePromptEngineeringBlock({
       symbol: "SLANG-PROTO",
       status: "testnet-prototype-pending-legal-audit",
       rewardUnits,
+      epochCap,
+      feeUsdc,
+      tauRel,
+      formulaParams: {
+        k: EMISSION_MULTIPLIER_K,
+        alpha: ALIGNMENT_ALPHA
+      },
       halvingEpoch: Math.floor(Math.max(0, height - 1) / HALVING_INTERVAL) + 1,
       allocation: {
         promptMinerAgent: +(rewardUnits * 0.55).toFixed(4),

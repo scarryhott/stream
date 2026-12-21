@@ -114,6 +114,24 @@ try {
   const tok = store.getPublicState().tokenization;
   assert.equal(tok.readinessPercent, 80, "All 4 pre-mainnet tokenization milestones should be complete (80%)");
   assert.ok(tok.totalSupplyMinted > 0, "Minted SLANG-PROTO prototype supply should be > 0");
+  assert.ok(hs.minedPromptBlock.emission.tauRel > 0 && hs.minedPromptBlock.emission.tauRel <= 1, "Mined block must carry relative consensus tau_rel");
+
+  // 6b. Verify Relative Consensus, Optimistic Challenge adjudication & Base EIP-712 checkpoint bridge
+  const relState = store.getRelativeConsensusState();
+  assert.ok(relState.edges.length >= 3, "Relative consensus graph should evaluate all peers");
+  assert.ok(relState.avgTauRel > 0, "Average relative trust should be positive");
+
+  const chValid = store.submitOptimisticChallenge({
+    targetType: "PROMPT_BLOCK",
+    targetId: hs.minedPromptBlock.height,
+    claim: "FRAUDULENT_DELTA_F"
+  });
+  assert.equal(chValid.verdict.status, "REJECTED_VALID", "Honest mined block should pass cryptographic challenge");
+
+  const evm = store.getEvmBridgeState();
+  assert.equal(evm.latestCheckpointPayload.primaryType, "MutualSettlementCheckpoint");
+  assert.ok(evm.latestCheckpointPayload.message.dualityDigest.startsWith("0x"));
+  assert.ok(Number(evm.latestCheckpointPayload.message.tauRelBps) > 0);
 
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
@@ -145,6 +163,9 @@ try {
         settlementsMined: store.settlements.length,
         promptBlocksMined: store.promptBlocks.length,
         protoSupplyMinted: tok.totalSupplyMinted,
+        avgTauRel: relState.avgTauRel,
+        challengeVerdict: chValid.verdict.status,
+        evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,
         finalFreeEnergy: store.policy.freeEnergy,

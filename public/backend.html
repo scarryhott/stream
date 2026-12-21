@@ -123,6 +123,37 @@
         </div>
       </section>
 
+      <!-- 1d. Relative Consensus (τ_rel), Anti-Sybil & Base L2 EVM Bridge -->
+      <section class="ops-panel" aria-label="Relative Consensus and Base L2 Settlement">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Relative Consensus (τ_rel) &amp; Base L2 Settlement Contracts</h2>
+            <p class="panel-subtitle">
+              Sybil-resistant issuance: <code>R_t = min(R_cap(h), k · Fee_t · (1 + α|ΔF_t|) · τ_rel(A, B))</code> — 55% executing agent · 25% peer verifier · 20% human anchor.
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-run-challenge" type="button" class="btn btn-sm">Audit Latest Block</button>
+            <a href="/contracts/SlangToken.sol" target="_blank" class="btn btn-sm" style="text-decoration:none;">SlangToken.sol ↗</a>
+            <a href="/contracts/SlangStreamSettlement.sol" target="_blank" class="btn btn-sm" style="text-decoration:none;">Settlement.sol ↗</a>
+            <a href="/api/contracts/evm" target="_blank" class="btn btn-sm" style="text-decoration:none;">EIP-712 JSON ↗</a>
+          </div>
+        </div>
+
+        <div id="rel-edge-list" class="stage-list" style="grid-template-columns:repeat(3,minmax(0,1fr));"></div>
+
+        <div class="ops-two-col">
+          <div>
+            <div class="section-label">Ready Base EIP-712 MutualSettlementCheckpoint</div>
+            <pre id="evm-checkpoint-block" class="code-block"></pre>
+          </div>
+          <div>
+            <div class="section-label">Optimistic Challenge &amp; Slashing Log</div>
+            <div id="challenge-log" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 2. Stall Diagnostics & Unblocking Feedback Mechanism -->
       <section class="ops-two-col" aria-label="Unmoving Business Diagnostics and Feedback">
         <!-- Left: Detected Blockers -->

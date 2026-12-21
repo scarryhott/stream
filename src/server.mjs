@@ -15,6 +15,7 @@ import { BlackMirrorStore } from "./store.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT_DIR, "public");
+const CONTRACTS_DIR = path.join(ROOT_DIR, "contracts");
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT_DIR, "data");
 const SKILL_PATH = path.join(ROOT_DIR, "skills", "black-mirror-connector", "SKILL.md");
 
@@ -156,6 +157,35 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
     }
+  }
+
+  if (req.method === "GET" && pathname === "/api/consensus/relative") {
+    return sendJson(res, 200, store.getRelativeConsensusState());
+  }
+
+  if (req.method === "POST" && pathname === "/api/consensus/challenge") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitOptimisticChallenge(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "GET" && pathname === "/api/contracts/evm") {
+    return sendJson(res, 200, store.getEvmBridgeState());
+  }
+
+  if (req.method === "GET" && pathname.startsWith("/contracts/")) {
+    const file = path.basename(pathname);
+    const full = path.normalize(path.join(CONTRACTS_DIR, file));
+    if (!full.startsWith(CONTRACTS_DIR) || !file.endsWith(".sol") || !fs.existsSync(full)) {
+      return sendJson(res, 404, { error: "Solidity contract not found" });
+    }
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(fs.readFileSync(full, "utf8"));
+    return;
   }
 
   if (req.method === "POST" && pathname === "/api/user/infer") {

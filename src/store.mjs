@@ -8,6 +8,7 @@ import {
   sha256Hex,
   signDigest
 } from "./crypto.mjs";
+import { buildEip712CheckpointPayload, getEvmDeploymentConfig } from "./evm_bridge.mjs";
 import { mineConsentSettlement } from "./mining.mjs";
 import { computeOpsDiagnostics, createInitialOpsState } from "./ops.mjs";
 import {
@@ -16,6 +17,11 @@ import {
   extractSignalsFromUserText,
   synthesizeLatentInjection
 } from "./prompt_engine.mjs";
+import {
+  adjudicateOptimisticChallenge,
+  buildRelativeConsensusSummary,
+  evaluateRelativeConsensus
+} from "./relative_consensus.mjs";
 import { computeTokenizationProgress, minePromptEngineeringBlock } from "./tokenomics.mjs";
 
 const STREAM_ID = "bm:local:consensus-stream:v1";
@@ -41,6 +47,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.settlementsPath = path.join(dataDir, "settlements.jsonl");
     this.promptStreamPath = path.join(dataDir, "prompt_stream.jsonl");
     this.promptBlocksPath = path.join(dataDir, "prompt_blocks.jsonl");
+    this.challengesPath = path.join(dataDir, "challenges.jsonl");
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
 
@@ -50,6 +57,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.settlements = readJsonl(this.settlementsPath);
     this.publicPromptStream = readJsonl(this.promptStreamPath);
     this.promptBlocks = readJsonl(this.promptBlocksPath);
+    this.challenges = readJsonl(this.challengesPath);
     this.opsState = fs.existsSync(this.opsPath)
       ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
       : createInitialOpsState();
@@ -196,6 +204,27 @@ export class BlackMirrorStore extends EventEmitter {
 
     let minedBlock = null;
     if (forceMine || deltaF < 0) {
+      const externalParticipants = (this.opsState?.channels || [])
+        .filter((c) => c.id !== "x402_base")
+        .reduce((acc, c) => acc + (Number(c.count) || 0), 0);
+
+      const authMode = (frame.signatures || []).some((s) => s.actorId === "user-root")
+        ? "explicit-human-cosign"
+        : "delegated-grant-bounded";
+
+      const relativeConsensus = evaluateRelativeConsensus({
+        peerActorId: this.lastPeerActorId,
+        grant: this.grant,
+        settlements: this.settlements,
+        frames: this.frames,
+        challenges: this.challenges,
+        authorizationMode: authMode,
+        externalParticipants
+      });
+
+      const stakeUsdc =
+        Number(frame.payload?.stakeUsdc ?? frame.payload?.peerStakeCapUsdc ?? this.activeInjection?.stakeUsdc ?? 0) || 0;
+
       const res = minePromptEngineeringBlock({
         keyring: this.keyring,
         prevBlockHash: this._lastPromptBlockHash(),
@@ -204,6 +233,8 @@ export class BlackMirrorStore extends EventEmitter {
         mutualToken: this.streamToken,
         policy: this.policy,
         publicPromptEntry: entry,
+        relativeConsensus,
+        stakeUsdc,
         reason: changes[0] || frame.kind
       });
       if (res.mined) {
@@ -1226,23 +1257,100 @@ export class BlackMirrorStore extends EventEmitter {
     };
   }
 
+  submitOptimisticChallenge({
+    targetType = "PROMPT_BLOCK",
+    targetId,
+    claim = "FRAUDULENT_DELTA_F",
+    challengerActorId = "base-oracle-peer"
+  } = {}) {
+    const verdict = adjudicateOptimisticChallenge({
+      targetType,
+      targetId,
+      claim,
+      challengerActorId,
+      promptBlocks: this.promptBlocks,
+      settlements: this.settlements,
+      grant: this.grant
+    });
+    this.challenges.push(verdict);
+    appendJsonl(this.challengesPath, verdict);
+
+    const frame = this._appendSignedFrame({
+      actor: "base-oracle-peer",
+      signers: ["base-oracle-peer", "live-agent"],
+      kind: "OPTIMISTIC_CHALLENGE",
+      pillar: "INTELLIGENCE",
+      payload: {
+        challengeId: verdict.challengeId,
+        targetType: verdict.targetType,
+        targetId: verdict.targetId,
+        targetActorId: verdict.targetActorId,
+        claim: verdict.claim,
+        status: verdict.status,
+        verdictReason: verdict.verdictReason
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    this._persistState();
+    this._emitUpdate("OPTIMISTIC_CHALLENGE");
+    return { verdict, frame };
+  }
+
+  getRelativeConsensusState() {
+    const externalParticipants = (this.opsState?.channels || [])
+      .filter((c) => c.id !== "x402_base")
+      .reduce((acc, c) => acc + (Number(c.count) || 0), 0);
+    return buildRelativeConsensusSummary({
+      keyring: this.keyring,
+      grant: this.grant,
+      settlements: this.settlements,
+      frames: this.frames,
+      challenges: this.challenges,
+      externalParticipants
+    });
+  }
+
+  getEvmBridgeState() {
+    const config = getEvmDeploymentConfig();
+    const latestSettlement = this.settlements[this.settlements.length - 1] || null;
+    const latestBlock = this.promptBlocks[this.promptBlocks.length - 1] || null;
+    const rel = this.getRelativeConsensusState();
+    const peerEdge = rel.edges.find((e) => e.pair[1] === (latestSettlement?.counterparty || this.lastPeerActorId)) || rel.edges[0];
+    const latestEip712 = buildEip712CheckpointPayload({
+      streamId: STREAM_ID,
+      settlement: latestSettlement,
+      promptBlock: latestBlock,
+      keyring: this.keyring,
+      relativeConsensus: peerEdge
+    });
+
+    return {
+      ...config,
+      latestCheckpointPayload: latestEip712,
+      readyCheckpointsCount: this.settlements.length + this.promptBlocks.length
+    };
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
     return {
       protocol: "slangstream-active-inference-duality",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.2.0",
+      version: "0.3.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
-        duality: "user_prompt_networking <-> mutual_stream_tokenization"
+        duality: "user_prompt_networking <-> mutual_stream_tokenization",
+        issuance: "R_t = min(R_cap(h), k * Fee_t * (1 + alpha * |dF_t|) * tau_rel(A, B))"
       },
       discoveryCost: "free",
-      settlementFeeModel: "fee-on-settled-contract-only",
+      settlementFeeModel: "2%-fee-on-settled-contract",
       dividendStatus: "proposed-staged-pending-legal-review",
-      tokenPrototypeStatus: "SLANG-PROTO testnet prototype pending legal & economic audit",
+      tokenPrototypeStatus: "SLANG-PROTO testnet prototype + Base Solidity contracts ready for Sepolia",
       interoperability: {
         openclawSkillUrl: `${origin}/api/skill`,
         virtualsAcpStandard: "ERC-8183",
@@ -1252,6 +1360,13 @@ export class BlackMirrorStore extends EventEmitter {
         promptHandshakeUrl: `${origin}/api/stream/prompt-handshake`,
         publicPromptStreamUrl: `${origin}/api/prompt-stream/public`,
         tokenomicsBlocksUrl: `${origin}/api/tokenomics/blocks`,
+        relativeConsensusUrl: `${origin}/api/consensus/relative`,
+        optimisticChallengeUrl: `${origin}/api/consensus/challenge`,
+        evmBridgeUrl: `${origin}/api/contracts/evm`,
+        solidityContracts: [
+          `${origin}/contracts/SlangToken.sol`,
+          `${origin}/contracts/SlangStreamSettlement.sol`
+        ],
         streamStateUrl: `${origin}/api/state`,
         streamEventsUrl: `${origin}/api/events`,
         agentInjectUrl: `${origin}/api/agent/inject`
@@ -1317,11 +1432,15 @@ export class BlackMirrorStore extends EventEmitter {
       policy: this.policy,
       externalParticipants: ops.externalParticipants
     });
+    const relativeConsensus = this.getRelativeConsensusState();
+    const evmBridge = this.getEvmBridgeState();
 
     return {
       ...baseState,
       ops,
-      tokenization
+      tokenization,
+      relativeConsensus,
+      evmBridge
     };
   }
 }

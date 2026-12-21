@@ -6,6 +6,7 @@ COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
 COPY skills ./skills
+COPY contracts ./contracts
 
 ENV HOST=0.0.0.0
 ENV PORT=8787

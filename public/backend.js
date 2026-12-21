@@ -42,6 +42,10 @@
   const tokMilestones = document.getElementById("tok-milestones");
   const tokMutualBlock = document.getElementById("tok-mutual-block");
   const tokBlockList = document.getElementById("tok-block-list");
+  const btnRunChallenge = document.getElementById("btn-run-challenge");
+  const relEdgeList = document.getElementById("rel-edge-list");
+  const evmCheckpointBlock = document.getElementById("evm-checkpoint-block");
+  const challengeLog = document.getElementById("challenge-log");
   const toastEl = document.getElementById("toast");
 
   let toastTimer = null;
@@ -208,7 +212,7 @@
               <div class="log-item">
                 <div class="log-head">
                   <span style="color:var(--sage);font-weight:600;">Block #${b.height} · +${b.emission.rewardUnits} ${esc(b.emission.symbol)}</span>
-                  <span>policy v${b.promptPolicyVersion} · ΔF -${b.surpriseReduction.toFixed(2)}</span>
+                  <span>policy v${b.promptPolicyVersion} · ΔF -${b.surpriseReduction.toFixed(2)}${b.emission.tauRel !== undefined ? ` · τ=${b.emission.tauRel}` : ""}</span>
                 </div>
                 <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-secondary);">
                   ${esc(b.prevBlockHash.slice(0, 8))} → ${esc(b.blockHash.slice(0, 8))} · work ${esc(b.proofOfUsefulInference.workDigest.slice(0, 14))}… (n=${b.proofOfUsefulInference.nonce})<br/>
@@ -219,6 +223,64 @@
           )
           .join("");
       }
+    }
+
+    // Relative Consensus (τ_rel) & Base L2 EVM Settlement Bridge
+    const rel = state.relativeConsensus;
+    if (rel && relEdgeList) {
+      relEdgeList.innerHTML = (rel.edges || [])
+        .map((e) => {
+          const healthy = e.tauRel >= 0.45 && e.components.slashingPenalty === 0;
+          return `
+            <div class="stage-card">
+              <div class="stage-top">
+                <span class="stage-status ${healthy ? "complete" : "stalled"}">τ_rel = ${e.tauRel.toFixed(2)}</span>
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${e.tauRelBps} bps</span>
+              </div>
+              <div class="stage-name">live-agent ⇄ ${esc(e.pair[1])}</div>
+              <div class="stage-detail">
+                agency ${e.components.agencyFactor} · repeat ${e.components.repeatDeliveryTrust} · damp ${e.components.sybilCircularDamping} · slash ${e.components.slashingPenalty}<br/>
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">${esc(e.dampingReason)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      const challenges = rel.recentChallenges || [];
+      if (!challenges.length) {
+        challengeLog.innerHTML = `<div class="log-item" style="color:var(--ink-muted);">No challenges submitted yet. Click <strong>Audit Latest Block</strong> to run deterministic cryptographic &amp; ΔF verification.</div>`;
+      } else {
+        challengeLog.innerHTML = challenges
+          .slice(0, 4)
+          .map(
+            (c) => `
+              <div class="log-item">
+                <div class="log-head">
+                  <span style="font-weight:600;color:${c.status === "UPHELD_SLASHED" ? "var(--rust)" : "var(--sage)"};">${esc(c.status)}</span>
+                  <span>${esc(c.targetType)} #${c.targetId} · ${esc(c.claim)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-secondary);">${esc(c.verdictReason)}</div>
+              </div>
+            `
+          )
+          .join("");
+      }
+    }
+
+    const evm = state.evmBridge;
+    if (evm && evmCheckpointBlock) {
+      const msg = evm.latestCheckpointPayload?.message || {};
+      evmCheckpointBlock.textContent = [
+        `network:       ${evm.network} (${evm.caip2})`,
+        `usdc_asset:    ${evm.usdcAddress}`,
+        `contracts:     ${evm.deployedOnChain ? "DEPLOYED" : "READY FOR BASE SEPOLIA DEPLOY"}`,
+        `seq / stake:   seq #${msg.seq || 0} · ${(Number(msg.stakeUsdc || 0) / 1e6).toFixed(2)} USDC`,
+        `deltaF / tau:  ΔF=${msg.deltaFBps || 0} bps · τ_rel=${msg.tauRelBps || 0} bps`,
+        `dualityDigest: ${(msg.dualityDigest || "").slice(0, 22)}…`,
+        `executingAgt:  ${msg.executingAgent || ""}`,
+        `humanAnchor:   ${msg.humanAnchor || ""}`
+      ].join("\n");
     }
 
     // Blockers list
@@ -532,6 +594,26 @@
             ? `Dual handshake co-signed · Mined Block #${out.minedPromptBlock.height} (+${out.minedPromptBlock.emission.rewardUnits} SLANG-PROTO)`
             : "Dual prompt handshake completed"
         );
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  if (btnRunChallenge) {
+    btnRunChallenge.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const out = await apiPost("/api/consensus/challenge", {
+          targetType: "PROMPT_BLOCK",
+          claim: "FRAUDULENT_DELTA_F"
+        });
+        state = out.state;
+        renderAll();
+        showToast(`${out.verdict.status}: ${out.verdict.verdictReason.slice(0, 80)}`);
       } catch (err) {
         showToast(err.message);
       } finally {

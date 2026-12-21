@@ -175,7 +175,29 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop start|stop|tick | handshake ... | tokenomics]");
+  if (cmd === "consensus") {
+    const out = await req("GET", "/api/consensus/relative");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "challenge") {
+    const out = await req("POST", "/api/consensus/challenge", {
+      targetType: flags.type || "PROMPT_BLOCK",
+      targetId: flags.id ? Number(flags.id) : undefined,
+      claim: flags.claim || "FRAUDULENT_DELTA_F"
+    });
+    console.log(JSON.stringify({ ok: true, verdict: out.verdict, seq: out.frame.seq }, null, 2));
+    return;
+  }
+
+  if (cmd === "evm") {
+    const out = await req("GET", "/api/contracts/evm");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm]");
   process.exit(1);
 }
 

@@ -10,6 +10,7 @@ import {
   registerMoltbookAgent,
   verifyX402PaymentSignature
 } from "./connectors.mjs";
+import { pullPublicBlueskyMentions } from "./mirror_network.mjs";
 import { BlackMirrorStore } from "./store.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,15 @@ const PUBLIC_DIR = path.join(ROOT_DIR, "public");
 const CONTRACTS_DIR = path.join(ROOT_DIR, "contracts");
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT_DIR, "data");
 const SKILL_PATH = path.join(ROOT_DIR, "skills", "black-mirror-connector", "SKILL.md");
+
+function resolveOrigin(req) {
+  if (process.env.BM_PUBLIC_URL) {
+    return process.env.BM_PUBLIC_URL.replace(/\/$/, "");
+  }
+  const proto = String(req.headers["x-forwarded-proto"] || "http").split(",")[0].trim();
+  const host = req.headers.host || `127.0.0.1:${process.env.PORT || 8787}`;
+  return `${proto}://${host}`;
+}
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -137,8 +147,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && (pathname === "/.well-known/black-mirror.json" || pathname === "/.well-known/slangstream.json" || pathname === "/api/contracts/catalog")) {
-    const origin = `http://${req.headers.host || `127.0.0.1:${PORT}`}`;
-    return sendJson(res, 200, store.getDiscoveryManifest(origin));
+    return sendJson(res, 200, store.getDiscoveryManifest(resolveOrigin(req)));
   }
 
   if (req.method === "GET" && pathname === "/api/prompt-stream/public") {
@@ -268,6 +277,155 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const out = store.submitRealSalesEvent(body);
       return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  // Open Network Mirror Stream — Pull Protocols (zero-auth, live immediately)
+  if (req.method === "GET" && (pathname === "/feed.xml" || pathname === "/rss.xml" || pathname === "/atom.xml")) {
+    const xml = store.getAtomFeed(resolveOrigin(req));
+    res.writeHead(200, {
+      "Content-Type": "application/atom+xml; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.end(xml);
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/.well-known/webfinger") {
+    const jrd = store.getWebFinger(resolveOrigin(req));
+    res.writeHead(200, {
+      "Content-Type": "application/jrd+json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.end(JSON.stringify(jrd, null, 2));
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/ap/actor") {
+    const actor = store.getActivityPubActor(resolveOrigin(req));
+    res.writeHead(200, {
+      "Content-Type": "application/activity+json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.end(JSON.stringify(actor, null, 2));
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/ap/outbox") {
+    const outbox = store.getActivityPubOutbox(resolveOrigin(req));
+    res.writeHead(200, {
+      "Content-Type": "application/activity+json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.end(JSON.stringify(outbox, null, 2));
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/ap/inbox") {
+    try {
+      const activity = await readJsonBody(req);
+      const obj = typeof activity.object === "object" && activity.object ? activity.object : {};
+      const rawContent = String(obj.content || obj.summary || activity.summary || "").replace(/<[^>]+>/g, " ").trim();
+      if (!rawContent) {
+        return sendJson(res, 202, { ok: true, accepted: true, note: "Activity received without text body" });
+      }
+      const out = store.ingestExternalMirror(
+        {
+          externalId: activity.id || obj.id || undefined,
+          sourceNetwork: "activitypub",
+          author: String(activity.actor || obj.attributedTo || "fediverse-actor"),
+          sourceUrl: obj.url || obj.id || activity.id || null,
+          title: obj.name || "Fediverse ActivityPub mirror reply",
+          body: rawContent,
+          kind: "SOCIAL_REPLY"
+        },
+        resolveOrigin(req)
+      );
+      return sendJson(res, 202, { ok: true, accepted: true, entryId: out.entry.id, deduplicated: out.deduplicated });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "GET" && pathname === "/api/mirror") {
+    return sendJson(res, 200, store.getMirrorNetworkState(resolveOrigin(req)));
+  }
+
+  if (req.method === "GET" && pathname === "/api/mirror/stream") {
+    const ndjson = store.getMirrorNdjson(resolveOrigin(req));
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.end(ndjson);
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/mirror/nostr") {
+    return sendJson(res, 200, {
+      protocol: "nostr-nip-01-mirror",
+      count: store.mirrorEntries.length,
+      events: store.getNostrMirrorEvents(resolveOrigin(req))
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/mirror/broadcast") {
+    try {
+      const body = await readJsonBody(req);
+      const out = await store.publishMirrorBroadcast(body, resolveOrigin(req));
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/mirror/ingest") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.ingestExternalMirror(body, resolveOrigin(req));
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/mirror/pull") {
+    try {
+      const body = await readJsonBody(req);
+      const query = String(body.query || "slangstream").trim() || "slangstream";
+      const posts = await pullPublicBlueskyMentions(query);
+      const ingested = [];
+      for (const p of posts) {
+        if (!p.text) continue;
+        const out = store.ingestExternalMirror(
+          {
+            externalId: p.externalId,
+            sourceNetwork: "bluesky",
+            author: p.author,
+            sourceUrl: p.sourceUrl,
+            title: `Bluesky mention (${p.author})`,
+            body: p.text,
+            kind: "SOCIAL_REPLY"
+          },
+          resolveOrigin(req)
+        );
+        if (!out.deduplicated) ingested.push(out.entry);
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        query,
+        fetched: posts.length,
+        newlyMirrored: ingested.length,
+        mirrorNetwork: store.getMirrorNetworkState(resolveOrigin(req)),
+        state: store.getPublicState()
+      });
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
     }
@@ -512,6 +670,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname === "/") relPath = "index.html";
   if (pathname === "/backend" || pathname === "/ops") relPath = "backend.html";
   if (pathname === "/join") relPath = "join.html";
+  if (pathname === "/mirror") relPath = "mirror.html";
   const safePath = path.normalize(path.join(PUBLIC_DIR, relPath));
   if (!safePath.startsWith(PUBLIC_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

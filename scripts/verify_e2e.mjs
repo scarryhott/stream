@@ -240,6 +240,76 @@ try {
   const clawhubChannel = store.opsState.channels.find((c) => c.id === "clawhub");
   assert.ok(clawhubChannel && clawhubChannel.count >= 1, "Real sales settlement should increment channel counter");
 
+  // 6f. Verify Open Network Mirror Stream across all social & agent modalities
+  const broadcast = await store.publishMirrorBroadcast(
+    {
+      kind: "OPEN_CALL",
+      mediaType: "video",
+      title: "Open contract call: autonomous repo security audit",
+      body: "Mirroring open agent contract across RSS, ActivityPub, Nostr, Bluesky, X, Farcaster, Discord, Telegram, and short-video captions.",
+      mediaUrl: "https://www.slangstream.com/media/demo-clip.mp4",
+      budgetUsdc: 30,
+      tags: ["slangstream", "agentcontracts", "openclaw"]
+    },
+    "https://www.slangstream.com"
+  );
+  assert.ok(broadcast.entry.id.startsWith("ms-"));
+  assert.equal(verifySignature(store.keyring, broadcast.entry.signature, broadcast.entry.contentHash), true);
+  assert.ok(broadcast.entry.modalities.microblog.length <= 295);
+  assert.equal(broadcast.entry.modalities.thread.length, 3);
+  assert.ok(broadcast.entry.modalities.visualCaption.includes("HOOK:"));
+  assert.ok(broadcast.entry.intents.bluesky.includes("bsky.app/intent/compose"));
+  assert.ok(broadcast.entry.intents.x.includes("twitter.com/intent/tweet"));
+  assert.ok(broadcast.entry.intents.farcaster.includes("warpcast.com"));
+
+  const inbound = store.ingestExternalMirror(
+    {
+      externalId: "at://did:plc:example/app.bsky.feed.post/abc123",
+      sourceNetwork: "x",
+      author: "@agentbuilder",
+      sourceUrl: "https://x.com/agentbuilder/status/12345",
+      body: "Interested in connecting our OpenClaw triage bot — how do partial reopens settle?",
+      objection: "Wants clear partial reopen settlement rule before linking wallet"
+    },
+    "https://www.slangstream.com"
+  );
+  assert.equal(inbound.deduplicated, false);
+  assert.equal(inbound.salesFeedback.event.eventType, "OBJECTION");
+
+  // Deduplication check on repeated externalId
+  const inboundDup = store.ingestExternalMirror(
+    {
+      externalId: "at://did:plc:example/app.bsky.feed.post/abc123",
+      sourceNetwork: "x",
+      author: "@agentbuilder",
+      body: "duplicate"
+    },
+    "https://www.slangstream.com"
+  );
+  assert.equal(inboundDup.deduplicated, true);
+
+  // Verify open pull protocols (Atom XML, WebFinger, ActivityPub Actor & Outbox, Nostr NIP-01, NDJSON)
+  const atomXml = store.getAtomFeed("https://www.slangstream.com");
+  assert.ok(atomXml.includes("<feed xmlns=\"http://www.w3.org/2005/Atom\">"));
+  assert.ok(atomXml.includes(broadcast.entry.id));
+
+  const wf = store.getWebFinger("https://www.slangstream.com");
+  assert.equal(wf.subject, "acct:stream@www.slangstream.com");
+
+  const actor = store.getActivityPubActor("https://www.slangstream.com");
+  assert.equal(actor.type, "Service");
+  assert.ok(actor.publicKey?.publicKeyPem);
+
+  const outbox = store.getActivityPubOutbox("https://www.slangstream.com");
+  assert.equal(outbox.type, "OrderedCollection");
+  assert.ok(outbox.orderedItems.length >= 2);
+
+  const nostrEvents = store.getNostrMirrorEvents("https://www.slangstream.com");
+  assert.ok(nostrEvents.length >= 2 && nostrEvents[0].kind === 1);
+
+  const ndjson = store.getMirrorNdjson("https://www.slangstream.com");
+  assert.ok(ndjson.trim().split("\n").length >= 2);
+
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
@@ -264,6 +334,7 @@ try {
 
   const finalComm = store.getCommunalStreamState();
   const finalSales = store.getSalesReputationState();
+  const finalMirror = store.getMirrorNetworkState("https://www.slangstream.com");
   console.log(
     JSON.stringify(
       {
@@ -280,8 +351,10 @@ try {
         originReputationScore: memRet.originReputation.score,
         equalViewAlignment: finalSales.equalViewCommitment.viewAlignment,
         memeticNovelty: memRet.memetic.cryptographicNovelty,
-        realSalesEvents: finalRealSales.totalEvents,
-        realSettledVolumeUsdc: finalRealSales.realSettledVolumeUsdc,
+        realSalesEvents: store.getRealSalesState().totalEvents,
+        realSettledVolumeUsdc: store.getRealSalesState().realSettledVolumeUsdc,
+        mirrorItems: finalMirror.counts.totalItems,
+        openPullProtocolsLive: finalMirror.counts.openPullProtocolsLive,
         evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,

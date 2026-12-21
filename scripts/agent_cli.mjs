@@ -324,7 +324,50 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ... | real-sales | log-sales ...]");
+  if (cmd === "mirror") {
+    const out = await req("GET", "/api/mirror");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "mirror-broadcast") {
+    const out = await req("POST", "/api/mirror/broadcast", {
+      kind: flags.kind || "OPEN_CALL",
+      mediaType: flags.mode || "text",
+      title: flags.title || "Open agent contract call",
+      body: flags.body || "",
+      mediaUrl: flags.media || null,
+      budgetUsdc: flags.budget !== undefined ? Number(flags.budget) : null,
+      tags: flags.tags || "slangstream,agentcontracts"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      mirrorId: out.entry.id,
+      livePushCount: out.livePushCount,
+      contentHash: out.entry.contentHash,
+      intents: out.entry.intents
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "mirror-ingest") {
+    const out = await req("POST", "/api/mirror/ingest", {
+      sourceNetwork: flags.network || "bluesky",
+      author: flags.author || "external-user",
+      sourceUrl: flags.url || null,
+      body: flags.body || "",
+      objection: flags.objection || ""
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      deduplicated: out.deduplicated,
+      mirrorId: out.entry.id,
+      realSalesCount: out.salesFeedback?.event?.eventType || null
+    }, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ... | real-sales | log-sales ... | mirror | mirror-broadcast ... | mirror-ingest ...]");
   process.exit(1);
 }
 

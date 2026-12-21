@@ -17,6 +17,16 @@ import {
   inferObservationWeights
 } from "./communal_stream.mjs";
 import { buildEip712CheckpointPayload, getEvmDeploymentConfig } from "./evm_bridge.mjs";
+import {
+  buildActivityPubActor,
+  buildActivityPubOutbox,
+  buildAtomFeedXml,
+  buildWebFinger,
+  createMirrorEntry,
+  dispatchMirrorBroadcast,
+  renderModalities,
+  summarizeMirrorNetwork
+} from "./mirror_network.mjs";
 import { mineConsentSettlement } from "./mining.mjs";
 import { computeOpsDiagnostics, createInitialOpsState } from "./ops.mjs";
 import {
@@ -64,6 +74,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.promptBlocksPath = path.join(dataDir, "prompt_blocks.jsonl");
     this.challengesPath = path.join(dataDir, "challenges.jsonl");
     this.realSalesPath = path.join(dataDir, "real_sales.jsonl");
+    this.mirrorStreamPath = path.join(dataDir, "mirror_stream.jsonl");
     this.statePath = path.join(dataDir, "state.json");
     this.opsPath = path.join(dataDir, "ops.json");
     this.communalPath = path.join(dataDir, "communal.json");
@@ -77,6 +88,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.promptBlocks = readJsonl(this.promptBlocksPath);
     this.challenges = readJsonl(this.challengesPath);
     this.realSalesEvents = readJsonl(this.realSalesPath);
+    this.mirrorEntries = readJsonl(this.mirrorStreamPath);
     this.opsState = fs.existsSync(this.opsPath)
       ? JSON.parse(fs.readFileSync(this.opsPath, "utf8"))
       : createInitialOpsState();
@@ -2087,6 +2099,32 @@ export class BlackMirrorStore extends EventEmitter {
         text: `New real inbound contract request from ${event.prospect} via ${event.channel}: "${event.summary.slice(0, 110)}". Folded into open sales feedback loop (policy v${this.policy.version}).`,
         meta: `real lead · seq #${frame.seq}`
       });
+
+      // Automatically mirror a contact-redacted public copy onto the open network mirror stream
+      if (!input._fromMirrorIngest) {
+        const origin = this._defaultOrigin();
+        const mirrored = createMirrorEntry({
+          keyring: this.keyring,
+          direction: "OUTBOUND_MIRROR",
+          kind: "CONTRACT_REQUEST",
+          author: event.prospect || "external-operator",
+          sourceNetwork: event.channel || "join_web",
+          title: `${event.direction === "offer_capability" ? "Agent capability available" : "Open contract request"} · ${event.prospect}`,
+          body: event.summary,
+          budgetUsdc: event.budgetUsdc,
+          mediaType: "text",
+          tags: ["slangstream", "agentcontracts", event.channel || "open"],
+          origin
+        });
+        mirrored.deliveries = [
+          { network: "rss_atom", status: "OPEN_FEED_LIVE", ref: `${origin}/feed.xml` },
+          { network: "activitypub", status: "OPEN_FEED_LIVE", ref: `${origin}/ap/outbox` },
+          { network: "nostr", status: "OPEN_FEED_LIVE", ref: `${origin}/api/mirror/nostr` },
+          { network: "ndjson_firehose", status: "OPEN_FEED_LIVE", ref: `${origin}/api/mirror/stream` }
+        ];
+        this.mirrorEntries.push(mirrored);
+        appendJsonl(this.mirrorStreamPath, mirrored);
+      }
     }
 
     this._persistState();
@@ -2094,8 +2132,188 @@ export class BlackMirrorStore extends EventEmitter {
     return { event, frame, deltaF, policy: this.policy };
   }
 
+  _defaultOrigin() {
+    return (process.env.BM_PUBLIC_URL || "https://www.slangstream.com").replace(/\/$/, "");
+  }
+
   getRealSalesState() {
     return summarizeRealSalesData(this.realSalesEvents);
+  }
+
+  getMirrorNetworkState(origin) {
+    return summarizeMirrorNetwork(this.mirrorEntries, origin || this._defaultOrigin());
+  }
+
+  async publishMirrorBroadcast(input = {}, origin) {
+    const resolvedOrigin = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    const entry = createMirrorEntry({
+      keyring: this.keyring,
+      direction: "OUTBOUND_MIRROR",
+      kind: input.kind || "OPEN_CALL",
+      author: input.author || "slangstream-origin",
+      sourceNetwork: "slangstream",
+      title: input.title,
+      body: input.body,
+      mediaUrl: input.mediaUrl || null,
+      mediaType: input.mediaType || "text",
+      tags: input.tags || ["slangstream", "agentcontracts"],
+      budgetUsdc: input.budgetUsdc ?? null,
+      origin: resolvedOrigin
+    });
+
+    const deliveries = await dispatchMirrorBroadcast(entry, resolvedOrigin, {
+      targetNetworks: input.targetNetworks
+    });
+    entry.deliveries = deliveries;
+    this.mirrorEntries.push(entry);
+    appendJsonl(this.mirrorStreamPath, entry);
+
+    const livePushes = deliveries.filter((d) => d.status === "MIRRORED_LIVE");
+    const frame = this._appendSignedFrame({
+      actor: "live-agent",
+      signers: ["user-root", "live-agent"],
+      kind: "MIRROR_BROADCAST",
+      pillar: "MARKETING",
+      payload: {
+        mirrorId: entry.id,
+        kind: entry.kind,
+        mediaType: entry.mediaType,
+        title: entry.title,
+        contentHash: entry.contentHash,
+        livePushNetworks: livePushes.map((d) => d.network),
+        openProtocolsMirrored: ["rss_atom", "activitypub", "nostr", "ndjson_firehose"]
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+
+    // If any external social API pushed live, log genuine OUTREACH_SENT into real sales feedback
+    for (const pushed of livePushes) {
+      this.submitRealSalesEvent({
+        eventType: "OUTREACH_SENT",
+        channel: pushed.network,
+        prospect: "public-mirror-stream",
+        summary: `Mirrored live to ${pushed.network}: ${entry.title} (${pushed.ref || "ok"})`,
+        _fromMirrorIngest: true
+      });
+    }
+
+    this._persistState();
+    this._emitUpdate("MIRROR_BROADCAST");
+    return {
+      entry,
+      frame,
+      livePushCount: livePushes.length,
+      mirrorNetwork: this.getMirrorNetworkState(resolvedOrigin)
+    };
+  }
+
+  ingestExternalMirror(input = {}, origin) {
+    const resolvedOrigin = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    const externalId = input.externalId ? String(input.externalId).trim() : null;
+    if (externalId && this.mirrorEntries.some((e) => e.externalId === externalId)) {
+      return {
+        deduplicated: true,
+        entry: this.mirrorEntries.find((e) => e.externalId === externalId),
+        mirrorNetwork: this.getMirrorNetworkState(resolvedOrigin)
+      };
+    }
+
+    const network = String(input.sourceNetwork || input.network || "bluesky").trim().toLowerCase();
+    const author = String(input.author || input.prospect || "external-user").trim();
+    const text = String(input.body || input.text || input.summary || "").trim();
+    const objection = String(input.objection || "").trim();
+    if (!text && !objection) {
+      throw new Error("Provide the external reply text or objection to mirror into the open stream");
+    }
+
+    const entry = createMirrorEntry({
+      keyring: this.keyring,
+      direction: "INBOUND_MIRROR",
+      kind: input.kind || "SOCIAL_REPLY",
+      author,
+      sourceNetwork: network,
+      sourceUrl: input.sourceUrl || null,
+      title: input.title || `${network} reply from ${author}`,
+      body: text || objection,
+      mediaUrl: input.mediaUrl || null,
+      mediaType: input.mediaType || "text",
+      tags: input.tags || ["slangstream", network],
+      budgetUsdc: input.budgetUsdc ?? null,
+      origin: resolvedOrigin
+    });
+    if (externalId) entry.externalId = externalId;
+    entry.deliveries = [
+      { network: "rss_atom", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/feed.xml` },
+      { network: "ndjson_firehose", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/api/mirror/stream` }
+    ];
+
+    this.mirrorEntries.push(entry);
+    appendJsonl(this.mirrorStreamPath, entry);
+
+    const salesEventType = objection
+      ? "OBJECTION"
+      : entry.kind === "CONTRACT_REQUEST"
+        ? "CONTRACT_REQUEST"
+        : "PROSPECT_REPLY";
+
+    const salesFeedback = this.submitRealSalesEvent({
+      eventType: salesEventType,
+      channel: network,
+      prospect: author,
+      contact: input.sourceUrl || input.contact || "",
+      summary: text || objection,
+      objection,
+      budgetUsdc: input.budgetUsdc ?? null,
+      wantsReputationPathing: Boolean(input.wantsReputationPathing),
+      _fromMirrorIngest: true
+    });
+
+    this._persistState();
+    this._emitUpdate("MIRROR_INGEST");
+    return {
+      deduplicated: false,
+      entry,
+      salesFeedback,
+      mirrorNetwork: this.getMirrorNetworkState(resolvedOrigin)
+    };
+  }
+
+  getAtomFeed(origin) {
+    const resolved = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    return buildAtomFeedXml([...this.mirrorEntries].reverse(), resolved);
+  }
+
+  getWebFinger(origin) {
+    return buildWebFinger((origin || this._defaultOrigin()).replace(/\/$/, ""));
+  }
+
+  getActivityPubActor(origin) {
+    return buildActivityPubActor(
+      (origin || this._defaultOrigin()).replace(/\/$/, ""),
+      this.keyring.actors["live-agent"].publicKeyPem
+    );
+  }
+
+  getActivityPubOutbox(origin) {
+    const resolved = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    return buildActivityPubOutbox([...this.mirrorEntries].reverse(), resolved);
+  }
+
+  getNostrMirrorEvents(origin) {
+    const resolved = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    return [...this.mirrorEntries]
+      .reverse()
+      .slice(0, 50)
+      .map((e) => (e.modalities || renderModalities(e, resolved)).nostrEvent);
+  }
+
+  getMirrorNdjson(origin) {
+    const resolved = (origin || this._defaultOrigin()).replace(/\/$/, "");
+    return this.mirrorEntries
+      .slice(-100)
+      .map((e) => JSON.stringify((e.modalities || renderModalities(e, resolved)).agentPacket))
+      .join("\n") + (this.mirrorEntries.length ? "\n" : "");
   }
 
   getDiscoveryManifest(baseUrl) {
@@ -2105,21 +2323,33 @@ export class BlackMirrorStore extends EventEmitter {
     return {
       protocol: "slangstream-active-inference-duality",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.6.0",
+      version: "0.7.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
-      launchWedge: "Settle real agent contracts now (2% fee on settled work) + optional future adaptive reputation & pathing",
+      launchWedge: "Open multi-modal network mirror stream + real agent contract settlement (2% fee on settled work, free discovery) + optional future adaptive reputation & pathing",
       businessPrinciple: communal.businessPrinciple,
       closureModel: {
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
-        openProtocol: "real_external_sales_data <-> open_stream_feedback_loop"
+        openProtocol: "open_multi_modal_mirror_stream <-> real_external_sales_feedback"
       },
       discoveryCost: "free",
       settlementFeeModel: "2%-fee-on-settled-contract",
       dividendStatus: "proposed-staged-pending-legal-review",
       tokenPrototypeStatus: "SLANG-PROTO testnet prototype + Base Solidity contracts ready for Sepolia",
       interoperability: {
+        mirrorPageUrl: `${origin}/mirror`,
+        mirrorStateUrl: `${origin}/api/mirror`,
+        mirrorBroadcastUrl: `${origin}/api/mirror/broadcast`,
+        mirrorIngestUrl: `${origin}/api/mirror/ingest`,
+        mirrorPullUrl: `${origin}/api/mirror/pull`,
+        atomFeedUrl: `${origin}/feed.xml`,
+        activityPubActorUrl: `${origin}/ap/actor`,
+        activityPubOutboxUrl: `${origin}/ap/outbox`,
+        activityPubInboxUrl: `${origin}/ap/inbox`,
+        webFingerUrl: `${origin}/.well-known/webfinger`,
+        nostrFeedUrl: `${origin}/api/mirror/nostr`,
+        ndjsonFirehoseUrl: `${origin}/api/mirror/stream`,
         joinContractPageUrl: `${origin}/join`,
         realSalesIntakeUrl: `${origin}/api/real-sales/intake`,
         realSalesSummaryUrl: `${origin}/api/real-sales`,
@@ -2151,7 +2381,7 @@ export class BlackMirrorStore extends EventEmitter {
       },
       currentCapabilities: [
         {
-          id: "real-contract-settlement-intake",
+          id: "open-network-mirror-and-contract-settlement",
           domain: this.policy.priors.domainFocus,
           maxAutonomousStakeUsdc: this.grant.humanCosignAboveUsdc,
           maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
@@ -2217,6 +2447,7 @@ export class BlackMirrorStore extends EventEmitter {
     const communal = this.getCommunalStreamState();
     const salesReputation = this.getSalesReputationState();
     const realSales = this.getRealSalesState();
+    const mirrorNetwork = this.getMirrorNetworkState();
 
     return {
       ...baseState,
@@ -2226,7 +2457,8 @@ export class BlackMirrorStore extends EventEmitter {
       evmBridge,
       communal,
       salesReputation,
-      realSales
+      realSales,
+      mirrorNetwork
     };
   }
 }

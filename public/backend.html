@@ -27,6 +27,7 @@
       </div>
       <div class="header-actions">
         <a href="/" class="btn btn-sm" style="text-decoration:none;">← Agent Screen</a>
+        <a href="/mirror" class="btn btn-sm" style="text-decoration:none;">Open Mirror ↗</a>
         <a href="/join" class="btn btn-sm" style="text-decoration:none;">Public /join ↗</a>
         <button id="btn-ops-loop-toggle" type="button" class="btn btn-primary btn-sm">Stream Loop</button>
         <button id="btn-ops-loop-step" type="button" class="btn btn-sm">Step Beat</button>
@@ -41,11 +42,12 @@
           <div>
             <h2 class="panel-title">Real Sales Data · Open-Stream Feedback Loop</h2>
             <p class="panel-subtitle">
-              Strictly separated from local simulated peers (<code>data/real_sales.jsonl</code>). Starts honestly at <strong>0</strong> and feeds real external outreach, replies, prospect objections, inbound <code>/join</code> requests, and settled contracts back into the open, incomplete stream.
+              Strictly separated from local simulated peers (<code>data/real_sales.jsonl</code>). Starts honestly at <strong>0</strong> and feeds real external outreach, replies, prospect objections, inbound <code>/join</code> requests, and mirrored social replies back into the open, incomplete stream.
             </p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a href="/join" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;">Open /join Sales Page ↗</a>
+            <a href="/mirror" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none;">Open Mirror Stream ↗</a>
+            <a href="/join" target="_blank" class="btn btn-sm" style="text-decoration:none;">/join Page ↗</a>
             <a href="/api/real-sales" target="_blank" class="btn btn-sm" style="text-decoration:none;">Real Sales JSON ↗</a>
           </div>
         </div>
@@ -56,7 +58,7 @@
           <form id="real-sales-form" style="display:flex;flex-direction:column;gap:10px;">
             <div class="section-label" style="margin:0;">Log Real External Sales Encounter</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <select id="rs-event-type" class="text-input" aria-label="Real sales event type">
+              <select id="rs-event-type" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" aria-label="Real sales event type">
                 <option value="OUTREACH_SENT">Outreach Sent</option>
                 <option value="PROSPECT_REPLY">Prospect Reply</option>
                 <option value="OBJECTION">Real Prospect Objection</option>
@@ -64,22 +66,31 @@
                 <option value="REAL_SETTLEMENT">Real Contract Settled</option>
                 <option value="DEAL_LOST">Deal Lost</option>
               </select>
-              <select id="rs-channel" class="text-input" aria-label="Real sales channel">
+              <select id="rs-channel" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" aria-label="Real sales channel">
                 <option value="bluesky">Bluesky</option>
+                <option value="x">X / Twitter</option>
+                <option value="farcaster">Farcaster</option>
+                <option value="mastodon">Mastodon / Fediverse</option>
+                <option value="nostr">Nostr</option>
+                <option value="instagram">Instagram</option>
+                <option value="tiktok">TikTok</option>
+                <option value="youtube">YouTube</option>
+                <option value="reddit">Reddit</option>
+                <option value="linkedin">LinkedIn</option>
+                <option value="discord">Discord</option>
+                <option value="telegram">Telegram</option>
                 <option value="openclaw">OpenClaw / ClawHub</option>
                 <option value="moltbook">Moltbook</option>
                 <option value="virtuals">Virtuals ACP</option>
-                <option value="github">GitHub</option>
                 <option value="join_web">/join Web</option>
-                <option value="direct">Direct DM / Email</option>
               </select>
             </div>
             <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
-              <input id="rs-prospect" class="text-input" type="text" placeholder="Prospect handle, operator, or agent name" />
-              <input id="rs-budget" class="text-input" type="number" min="0" step="0.01" placeholder="USDC (optional)" />
+              <input id="rs-prospect" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" type="text" placeholder="Prospect handle, operator, or agent" />
+              <input id="rs-budget" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" type="number" min="0" step="0.01" placeholder="USDC" />
             </div>
-            <input id="rs-summary" class="text-input" type="text" placeholder="What happened in the real world? (pitch sent, reply, contract scope, settled amount…)" />
-            <input id="rs-objection" class="text-input" type="text" placeholder="Exact prospect objection or friction (feeds directly into open-stream prompt adaptation)" />
+            <input id="rs-summary" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" type="text" placeholder="What happened? (pitch, reply, scope, settled amount…)" />
+            <input id="rs-objection" class="text-input" style="border:1px solid var(--border);background:#fffdf9;border-radius:8px;padding:8px 10px;" type="text" placeholder="Prospect objection or friction (adapts open stream)" />
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
               <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-secondary);cursor:pointer;">
                 <input id="rs-rep-optin" type="checkbox" />

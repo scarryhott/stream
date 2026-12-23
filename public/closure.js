@@ -54,12 +54,27 @@
     auditCountLabel.textContent = `${passed} / ${entries.length} exact identities verified`;
     headerStatus.textContent = `${passed}/${entries.length} exact Ball–Hair–Closure checks passed · two histories separated`;
 
+    const CHECK_LABELS = {
+      seamUnitOnSeam: "Seam t=1 · det(BHc)=1024",
+      seamTwoZeroResidual: "Seam t=2 · zero residual",
+      seamOffNormFour: "Off-seam ||Hc−KHcᵀ|| = 4",
+      gluingIdentityExact: "Gluing C2·C3 = C4·C1",
+      polarU2K_U4D2_U8I: "Polar U²=K · U⁴=D² · U⁸=I",
+      hiddenContrastEq0_DqNegQ: "Contrast Eq=0, Dq=−q",
+      kClosesIn4D: "Turn K closes in 4D",
+      dMinimal5DExtensionExact: "Turn D minimal 5D Û",
+      windingFiniteReturnZeroOne: "Winding return (0w, 1)",
+      addressedZeroAllFourRowsExact: "d0 4-row table & X0/Y0",
+      collatzSeamIdentitiesAndOrbit7: "Collatz seam & orbit 7"
+    };
+
+    auditChecksGrid.style.gridTemplateColumns = "repeat(auto-fit, minmax(185px, 1fr))";
     auditChecksGrid.innerHTML = entries
       .map(
         ([key, ok]) => `
           <div class="kpi-box" style="padding:9px 11px;">
-            <div class="kpi-label">${esc(key)}</div>
-            <div style="margin-top:4px;"><span class="badge ${ok ? "ok" : "open"}">${ok ? "EXACT" : "FAILED"}</span></div>
+            <div class="kpi-label">${esc(CHECK_LABELS[key] || key)}</div>
+            <div style="margin-top:5px;"><span class="badge ${ok ? "ok" : "open"}">${ok ? "EXACT" : "FAILED"}</span></div>
           </div>
         `
       )

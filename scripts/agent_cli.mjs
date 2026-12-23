@@ -367,7 +367,47 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ... | real-sales | log-sales ... | mirror | mirror-broadcast ... | mirror-ingest ...]");
+  if (cmd === "closure-audit") {
+    const out = await req("GET", "/api/closure/audit");
+    console.log(JSON.stringify({ auditStatus: out.auditStatus, allPassed: out.allPassed, checks: out.checks }, null, 2));
+    return;
+  }
+
+  if (cmd === "protocol-state") {
+    const out = await req("GET", "/api/protocol/state");
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "protocol-interact") {
+    const out = await req("POST", "/api/protocol/interact", {
+      actor: flags.actor || "participant",
+      kind: flags.kind || "INTENTION",
+      donateReputationalRight: flags.donate === "true",
+      slangText: flags.text || "",
+      fromId: flags.from || undefined,
+      toId: flags.to || undefined,
+      publicPromoted: flags.public === "true"
+    });
+    console.log(JSON.stringify({
+      ok: true,
+      historyEntry: out.historyEntry,
+      newlyClosedLoops: out.newlyClosedLoops,
+      interoption: out.interoption
+    }, null, 2));
+    return;
+  }
+
+  if (cmd === "protocol-ivi") {
+    const out = await req("POST", "/api/protocol/ivi-test", {
+      presentationId: flags.id || null,
+      scenarioLabel: flags.label || "CLI Paired Perturbation Check"
+    });
+    console.log(JSON.stringify(out.check, null, 2));
+    return;
+  }
+
+  console.error("Usage: node scripts/agent_cli.mjs [status | inject ... | improve ... | settlements | ops | feedback ... | loop ... | handshake ... | tokenomics | consensus | challenge ... | evm | communal | observe ... | partial-settle ... | partial-reopen ... | sales | sell ... | memetic-return ... | real-sales | log-sales ... | mirror | mirror-broadcast ... | mirror-ingest ... | closure-audit | protocol-state | protocol-interact ... | protocol-ivi ...]");
   process.exit(1);
 }
 

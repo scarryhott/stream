@@ -310,6 +310,105 @@ try {
   const ndjson = store.getMirrorNdjson("https://www.slangstream.com");
   assert.ok(ndjson.trim().split("\n").length >= 2);
 
+  // 6g. Verify Native Closure Exact Algebra Audit & Interaction-Chain Two-History Protocol (Dec 23 Paper)
+  const audit = store.getExactClosureAudit();
+  assert.equal(audit.allPassed, true, "All 11 exact source Ball-Hair/d0/5D/Collatz checks must pass");
+  assert.equal(audit.seamUnit.detBHc, 1024);
+  assert.equal(audit.seamOff.residualFrobenius, 4);
+  assert.equal(audit.extK.extensionNeeded, false);
+  assert.equal(audit.extD.extensionNeeded, true);
+  assert.equal(audit.extD.dimension, 5);
+  assert.deepEqual(audit.addressedZero.rows.map((r) => r.turnsMod4), [
+    [3, 1, 0],
+    [0, 3, 3],
+    [1, 0, 1],
+    [1, 2, 3]
+  ]);
+  assert.equal(audit.addressedZero.alternatingObservable.exactInvariantMatch, true);
+
+  // Worked 3-participant guitar lesson interaction chain (pp. 17, 22) WITHOUT requiring settlement
+  const stepA = store.submitProtocolInteraction({
+    actor: "A-learner",
+    kind: "INTENTION",
+    slangText: "I want to learn guitar."
+  });
+  assert.equal(stepA.historyEntry.settled, false);
+  assert.equal(stepA.historyEntry.ballNativeStatus, "OPEN_UNRESOLVED_JOIN");
+
+  const stepB = store.submitProtocolInteraction({
+    actor: "B-teacher",
+    kind: "DONATION_BEFORE_ACTION",
+    donateReputationalRight: true,
+    slangText: "I could teach beginners guitar.",
+    respondToId: stepA.presentation.id
+  });
+  assert.equal(stepB.donation.thoughtBeforeAction, true);
+  assert.equal(stepB.newlyClosedLoops.length, 0, "Single outward edge must remain open");
+
+  const stepC = store.submitProtocolInteraction({
+    actor: "C-room",
+    kind: "DONATION_BEFORE_ACTION",
+    donateReputationalRight: true,
+    slangText: "There is a community room we might use for guitar lessons.",
+    respondToId: stepB.presentation.id
+  });
+  assert.equal(stepC.newlyClosedLoops.length, 0);
+
+  // Supply missing counter-return C -> A to close the 3-node loop!
+  const stepClose = store.submitProtocolInteraction({
+    actor: "A-learner",
+    fromId: stepC.presentation.id,
+    toId: stepA.presentation.id,
+    slangText: "I'd rather start alone, then join the room session."
+  });
+  assert.equal(stepClose.newlyClosedLoops.length, 1, "Counter-return must mint exactly 1 NewlyClosed loop");
+
+  // Replaying same edge must NOT mint new primacy
+  const stepReplay = store.submitProtocolInteraction({
+    actor: "A-learner",
+    fromId: stepC.presentation.id,
+    toId: stepA.presentation.id
+  });
+  assert.equal(stepReplay.newlyClosedLoops.length, 0, "Replayed loop must not create new primacy");
+
+  // Reflexive edge must be rejected
+  assert.throws(
+    () => store.submitProtocolInteraction({ actor: "A-learner", fromId: stepA.presentation.id, toId: stepA.presentation.id }),
+    /reflexive/i
+  );
+
+  // Premise revision (+0 -> -0): room unavailable Friday preserves history
+  const rev = store.submitProtocolRevision({
+    presentationId: stepC.presentation.id,
+    actor: "C-room",
+    availability: "unavailable",
+    reason: "The room is unavailable Friday."
+  });
+  assert.equal(rev.priorState.directedZero, "+0");
+  assert.equal(rev.presentation.directedZero, "-0");
+  assert.equal(rev.presentation.history.length, 2);
+
+  // Optional contract settlement MUST require explicitHumanConsent=true
+  assert.throws(
+    () => store.submitOptionalProtocolSettlement({ parties: ["A-learner", "B-teacher"], terms: "Remote lesson", amountUsdc: 35, explicitHumanConsent: false }),
+    /explicitHumanConsent/i
+  );
+  const optSettle = store.submitOptionalProtocolSettlement({
+    speedwayRef: stepClose.newlyClosedLoops[0].loopKey,
+    parties: ["A-learner", "B-teacher"],
+    terms: "30-min remote beginner guitar lesson",
+    amountUsdc: 35,
+    additionalModalities: [{ modality: "learning", description: "First chord progression demonstration" }],
+    explicitHumanConsent: true
+  });
+  assert.equal(optSettle.record.amountUsdc, 35);
+  assert.equal(optSettle.protocolState.typedValues.money.totalVerifiedUsdcTransferred, 35);
+  assert.equal(optSettle.protocolState.typedValues.learning.distinctDemonstrations.length, 1);
+
+  // Paired-perturbation IVI check
+  const ivi = store.runProtocolIviCheck({ presentationId: stepC.presentation.id, scenarioLabel: "Room Friday availability flip" });
+  assert.equal(ivi.check.passed, true);
+
   // 7. Verify hash-chain continuity and every Ed25519 signature across the entire ledger
   for (let i = 0; i < store.frames.length; i++) {
     const f = store.frames[i];
@@ -335,6 +434,7 @@ try {
   const finalComm = store.getCommunalStreamState();
   const finalSales = store.getSalesReputationState();
   const finalMirror = store.getMirrorNetworkState("https://www.slangstream.com");
+  const finalProto = store.getNativeProtocolState();
   console.log(
     JSON.stringify(
       {
@@ -355,6 +455,10 @@ try {
         realSettledVolumeUsdc: store.getRealSalesState().realSettledVolumeUsdc,
         mirrorItems: finalMirror.counts.totalItems,
         openPullProtocolsLive: finalMirror.counts.openPullProtocolsLive,
+        exactClosureAuditPassed: audit.allPassed,
+        nativeProtocolClosedLoops: finalProto.counts.closedLoops,
+        nativeProtocolInferenceEvents: finalProto.counts.inferenceHistoryEvents,
+        nativeProtocolOptionalContracts: finalProto.counts.optionalSettledContracts,
         evmNetwork: evm.network,
         tokenizationReadinessPercent: tok.readinessPercent,
         finalPromptVersion: store.policy.version,

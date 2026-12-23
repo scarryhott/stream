@@ -431,6 +431,64 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Native Closure Exact Algebra & Interaction-Chain Protocol (Dec 23 Revision)
+  if (req.method === "GET" && pathname === "/api/closure/audit") {
+    return sendJson(res, 200, store.getExactClosureAudit());
+  }
+
+  if (req.method === "POST" && pathname === "/api/closure/evaluate") {
+    try {
+      const body = await readJsonBody(req);
+      return sendJson(res, 200, { ok: true, result: store.evaluateClosureCustom(body) });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "GET" && pathname === "/api/protocol/state") {
+    return sendJson(res, 200, store.getNativeProtocolState());
+  }
+
+  if (req.method === "POST" && pathname === "/api/protocol/interact") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitProtocolInteraction(body, resolveOrigin(req));
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/protocol/revise") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitProtocolRevision(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/protocol/settle-optional") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.submitOptionalProtocolSettlement(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === "POST" && pathname === "/api/protocol/ivi-test") {
+    try {
+      const body = await readJsonBody(req);
+      const out = store.runProtocolIviCheck(body);
+      return sendJson(res, 200, { ok: true, ...out, state: store.getPublicState() });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
   if (req.method === "POST" && pathname === "/api/user/infer") {
     try {
       const body = await readJsonBody(req);
@@ -671,6 +729,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname === "/backend" || pathname === "/ops") relPath = "backend.html";
   if (pathname === "/join") relPath = "join.html";
   if (pathname === "/mirror") relPath = "mirror.html";
+  if (pathname === "/closure") relPath = "closure.html";
   const safePath = path.normalize(path.join(PUBLIC_DIR, relPath));
   if (!safePath.startsWith(PUBLIC_DIR) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

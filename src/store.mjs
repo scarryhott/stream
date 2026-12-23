@@ -16,6 +16,22 @@ import {
   createInitialCommunalState,
   inferObservationWeights
 } from "./communal_stream.mjs";
+import {
+  evaluateBallSeam,
+  evaluateCollatzSeam,
+  evaluateCrossGroupTrace,
+  evaluateNativeFeedbackContract,
+  evaluateOperatorExtension,
+  runExactClosureAudit
+} from "./ball_closure.mjs";
+import {
+  createInitialProtocolState,
+  recordInteractionStep,
+  revisePresentationPremise,
+  runIviPairedPerturbationCheck,
+  settleOptionalContract,
+  summarizeProtocolState
+} from "./interaction_protocol.mjs";
 import { buildEip712CheckpointPayload, getEvmDeploymentConfig } from "./evm_bridge.mjs";
 import {
   buildActivityPubActor,
@@ -79,6 +95,7 @@ export class BlackMirrorStore extends EventEmitter {
     this.opsPath = path.join(dataDir, "ops.json");
     this.communalPath = path.join(dataDir, "communal.json");
     this.salesPath = path.join(dataDir, "sales.json");
+    this.protocolPath = path.join(dataDir, "protocol_v2.json");
 
     fs.mkdirSync(dataDir, { recursive: true });
     this.keyring = loadOrCreateKeyring(this.keysPath);
@@ -98,6 +115,9 @@ export class BlackMirrorStore extends EventEmitter {
     this.salesState = fs.existsSync(this.salesPath)
       ? JSON.parse(fs.readFileSync(this.salesPath, "utf8"))
       : createInitialReputationSalesState();
+    this.protocolState = fs.existsSync(this.protocolPath)
+      ? JSON.parse(fs.readFileSync(this.protocolPath, "utf8"))
+      : createInitialProtocolState();
 
     this.lastPeerActorId = "openclaw-peer";
     this.lastPeerPolicyHash = sha256Hex("peer-interoption-policy-v1:openclaw-peer");
@@ -149,6 +169,10 @@ export class BlackMirrorStore extends EventEmitter {
     if (this.salesState) {
       this.salesState.updatedAt = new Date().toISOString();
       fs.writeFileSync(this.salesPath, JSON.stringify(this.salesState, null, 2), "utf8");
+    }
+    if (this.protocolState) {
+      this.protocolState.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.protocolPath, JSON.stringify(this.protocolState, null, 2), "utf8");
     }
   }
 
@@ -2316,28 +2340,156 @@ export class BlackMirrorStore extends EventEmitter {
       .join("\n") + (this.mirrorEntries.length ? "\n" : "");
   }
 
+  getExactClosureAudit() {
+    return runExactClosureAudit();
+  }
+
+  evaluateClosureCustom(input = {}) {
+    const out = {};
+    if (input.s !== undefined || input.t !== undefined) {
+      out.seam = evaluateBallSeam({ s: input.s ?? 2, t: input.t ?? 2 });
+    }
+    if (input.requiredTurn !== undefined) {
+      out.operatorExtension = evaluateOperatorExtension({ requiredTurn: input.requiredTurn });
+    }
+    if (input.trace !== undefined) {
+      out.crossGroupTrace = evaluateCrossGroupTrace(input.trace);
+    }
+    if (input.collatzN !== undefined) {
+      out.collatzSeam = evaluateCollatzSeam(input.collatzN);
+    }
+    if (input.ballContext !== undefined || input.interaction !== undefined) {
+      out.feedbackContract = evaluateNativeFeedbackContract({
+        ballContext: input.ballContext || null,
+        interaction: input.interaction || null,
+        originOrEnd: input.originOrEnd || "origin",
+        basisVersion: this.protocolState.basisVersion
+      });
+    }
+    if (Object.keys(out).length === 0) {
+      return this.getExactClosureAudit();
+    }
+    return out;
+  }
+
+  getNativeProtocolState() {
+    return summarizeProtocolState(this.protocolState);
+  }
+
+  submitProtocolInteraction(input = {}, origin) {
+    const res = recordInteractionStep(this.protocolState, input);
+
+    // Update prompt policy in open inference WITHOUT requiring cryptographic settlement
+    if (res.presentation?.slangText) {
+      const { policy } = evolvePromptPolicy(
+        this.policy,
+        { type: "USER_INFERENCE", text: res.presentation.slangText },
+        this._nextSeq()
+      );
+      this.policy = policy;
+    }
+
+    // Only publicly promoted authorized relations mirror onto the open public feed
+    if (input.publicPromoted && res.presentation) {
+      const resolvedOrigin = (origin || this._defaultOrigin()).replace(/\/$/, "");
+      const mirrored = createMirrorEntry({
+        keyring: this.keyring,
+        direction: "OUTBOUND_MIRROR",
+        kind: res.donation ? "OPEN_CALL" : "CONTRACT_OFFER",
+        author: res.presentation.actor,
+        sourceNetwork: "slangstream",
+        title: res.donation
+          ? `Responsible Reputational Right Donation · ${res.presentation.actor}`
+          : `Public Inference Promotion · ${res.presentation.actor}`,
+        body: res.presentation.slangText,
+        mediaType: "text",
+        tags: ["slangstream", "openinference", res.donation ? "reputationalright" : "closure"],
+        origin: resolvedOrigin
+      });
+      mirrored.deliveries = [
+        { network: "rss_atom", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/feed.xml` },
+        { network: "activitypub", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/ap/outbox` },
+        { network: "nostr", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/api/mirror/nostr` },
+        { network: "ndjson_firehose", status: "OPEN_FEED_LIVE", ref: `${resolvedOrigin}/api/mirror/stream` }
+      ];
+      this.mirrorEntries.push(mirrored);
+      appendJsonl(this.mirrorStreamPath, mirrored);
+    }
+
+    this._persistState();
+    this._emitUpdate("PROTOCOL_INFERENCE_UPDATE");
+    return { ...res, protocolState: this.getNativeProtocolState() };
+  }
+
+  submitProtocolRevision(input = {}) {
+    const res = revisePresentationPremise(this.protocolState, input);
+    this._persistState();
+    this._emitUpdate("PROTOCOL_PREMISE_REVISED");
+    return { ...res, protocolState: this.getNativeProtocolState() };
+  }
+
+  submitOptionalProtocolSettlement(input = {}) {
+    const record = settleOptionalContract(this.protocolState, input);
+    const frame = this._appendSignedFrame({
+      actor: "user-root",
+      signers: ["user-root", "live-agent"],
+      kind: "OPTIONAL_CONTRACT_SETTLED",
+      pillar: "FULFILLMENT",
+      payload: {
+        contractId: record.contractId,
+        speedwayRef: record.speedwayRef,
+        parties: record.parties,
+        amountUsdc: record.amountUsdc,
+        recordHash: record.recordHash,
+        explicitHumanConsent: true
+      },
+      freeEnergyBefore: this.policy.freeEnergy,
+      freeEnergyAfter: this.policy.freeEnergy
+    });
+    this._persistState();
+    this._emitUpdate("OPTIONAL_CONTRACT_SETTLED");
+    return { record, frame, protocolState: this.getNativeProtocolState() };
+  }
+
+  runProtocolIviCheck(input = {}) {
+    const check = runIviPairedPerturbationCheck(this.protocolState, input);
+    this._persistState();
+    this._emitUpdate("PROTOCOL_IVI_CHECK");
+    return { check, protocolState: this.getNativeProtocolState() };
+  }
+
   getDiscoveryManifest(baseUrl) {
     const origin = (process.env.BM_PUBLIC_URL || baseUrl || "http://127.0.0.1:8787").replace(/\/$/, "");
     const communal = this.getCommunalStreamState();
     const sales = this.getSalesReputationState();
     return {
-      protocol: "slangstream-active-inference-duality",
+      protocol: "slangstream-native-closure-and-inference",
       compatibleWith: "black-mirror-contract-stream",
-      version: "0.7.0",
+      version: "0.8.0",
       streamId: STREAM_ID,
       agentDid: this.keyring.actors["live-agent"].did,
-      launchWedge: "Open multi-modal network mirror stream + real agent contract settlement (2% fee on settled work, free discovery) + optional future adaptive reputation & pathing",
+      launchWedge: "Native Ball-Hair-Closure interaction-chain stream (open inference updates without settlement + optional cryptographic settlement within use + multi-modal social mirror)",
       businessPrinciple: communal.businessPrinciple,
       closureModel: {
+        interactionChain: "tau => Reach_tau => Ret_tau => NF(tau); NewlyClosed = Loops(tau_{n+1}) \\ Loops(tau_n)",
+        twoHistories: "inference_history (open, unsettled) <-> contract_history (optional, explicitly consented)",
         phase1: "economic_intention <-> contractual_settlement",
         phase2: "contract_as_memory <-> contract_as_inference",
         openProtocol: "open_multi_modal_mirror_stream <-> real_external_sales_feedback"
       },
       discoveryCost: "free",
-      settlementFeeModel: "2%-fee-on-settled-contract",
+      settlementFeeModel: "2%-fee-on-optional-settled-contract",
       dividendStatus: "proposed-staged-pending-legal-review",
       tokenPrototypeStatus: "SLANG-PROTO testnet prototype + Base Solidity contracts ready for Sepolia",
       interoperability: {
+        closurePageUrl: `${origin}/closure`,
+        closureExactAuditUrl: `${origin}/api/closure/audit`,
+        closureEvaluateUrl: `${origin}/api/closure/evaluate`,
+        protocolStateUrl: `${origin}/api/protocol/state`,
+        protocolInteractUrl: `${origin}/api/protocol/interact`,
+        protocolReviseUrl: `${origin}/api/protocol/revise`,
+        protocolOptionalSettleUrl: `${origin}/api/protocol/settle-optional`,
+        protocolIviTestUrl: `${origin}/api/protocol/ivi-test`,
         mirrorPageUrl: `${origin}/mirror`,
         mirrorStateUrl: `${origin}/api/mirror`,
         mirrorBroadcastUrl: `${origin}/api/mirror/broadcast`,
@@ -2381,7 +2533,7 @@ export class BlackMirrorStore extends EventEmitter {
       },
       currentCapabilities: [
         {
-          id: "open-network-mirror-and-contract-settlement",
+          id: "native-closure-interaction-chain-and-open-mirror",
           domain: this.policy.priors.domainFocus,
           maxAutonomousStakeUsdc: this.grant.humanCosignAboveUsdc,
           maxEpochCapUsdc: this.grant.maxValuePerEpochUsdc,
@@ -2448,6 +2600,7 @@ export class BlackMirrorStore extends EventEmitter {
     const salesReputation = this.getSalesReputationState();
     const realSales = this.getRealSalesState();
     const mirrorNetwork = this.getMirrorNetworkState();
+    const nativeProtocol = this.getNativeProtocolState();
 
     return {
       ...baseState,
@@ -2458,7 +2611,8 @@ export class BlackMirrorStore extends EventEmitter {
       communal,
       salesReputation,
       realSales,
-      mirrorNetwork
+      mirrorNetwork,
+      nativeProtocol
     };
   }
 }

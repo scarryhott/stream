@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slangstream | Contract operations</title>
+<style>
+:root{color-scheme:dark;--ink:#eff5fa;--muted:#a5b6c9;--line:#2a3c51;--panel:#162336;--accent:#9ef2ce}
+*{box-sizing:border-box}body{margin:0;background:#0d1726;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+header,main{max-width:1080px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}header strong{font-size:1.25rem}header span,small,.muted{color:var(--muted)}h1{font-size:clamp(2.2rem,6vw,4rem);line-height:1.05;margin:24px 0 12px;letter-spacing:-.04em}h2{line-height:1.2}section{margin:32px 0}a{color:var(--accent)}.intro{max-width:63ch}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.card,.record{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}.card strong{display:block;font-size:1.9rem;color:var(--accent)}.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.toolbar h2{margin:0}select{margin-left:.5rem;background:var(--panel);color:inherit;border:1px solid var(--muted);border-radius:8px;padding:8px;font:inherit}summary{cursor:pointer;font-weight:650}summary span{display:block;margin-left:18px;color:var(--muted);font-weight:400}details{margin:10px 0}dt{color:var(--accent);font-weight:600}dd{margin:0 0 8px}button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+</style>
+<header><strong>Slangstream</strong><span>Sample workspace</span></header>
+<main>
+<h1>Contract operations</h1>
+<p class="intro muted">Follow each obligation from the place where work occurs through the return of evidence to the shared contract. Illustrative records only. Live operations are disconnected.</p>
+<section class="grid" id="metrics" aria-label="Sample contract counts"></section>
+<section aria-labelledby="queue-title">
+<div class="toolbar"><h2 id="queue-title">Obligations</h2><label>Filter by state <select id="filter"><option value="">All states</option><option>Awaiting evidence</option><option>Review required</option><option>Closed</option></select></label></div>
+<p id="result-count" class="muted" role="status"></p>
+<div id="queue"></div>
+</section>
+<section class="card" aria-labelledby="engine-title"><h2 id="engine-title">Contract engine</h2><p class="muted">The existing Stream service handles contract state on Railway. This dashboard uses examples until a private, authenticated connection supplies real obligations and evidence.</p><a href="https://railway.com/project/9319d4b2-d537-4f2b-85b5-48635ef9964f?environmentId=383380e2-ecf8-481a-aaaf-e9eab9d35fe0">Open Railway project</a></section>
+</main>
+<script>
+const records = [
+  {title:'Confirm workshop handoff', place:'Workshop · receiving station', state:'Awaiting evidence', event:'A handoff was reported by the delivery team.', evidence:'The designated receiver has yet to attest receipt.', next:'Queue an internal evidence request for the receiving team.'},
+  {title:'Reconcile installation sign-off', place:'Installation site · north entrance', state:'Review required', event:'Two observers reported different completion times.', evidence:'Both observations are attached to the same obligation. Their difference is unresolved.', next:'Queue a review with both observations and the agreed completion criteria.'},
+  {title:'Close equipment return', place:'Depot · returns desk', state:'Closed', event:'Equipment was returned within the agreed window.', evidence:'The depot receipt and authorized acknowledgment refer to the same handoff and obligation.', next:'The verified return closes this obligation. No action is due.'}
+];
+const metrics = document.querySelector('#metrics');
+const queue = document.querySelector('#queue');
+const filter = document.querySelector('#filter');
+const resultCount = document.querySelector('#result-count');
+for (const option of Array.from(filter.options).slice(1)) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const count = document.createElement('strong');
+  count.textContent = records.filter(record => record.state === option.value).length;
+  card.append(count, option.textContent);
+  metrics.append(card);
+}
+function render() {
+  const visible = records.filter(record => !filter.value || record.state === filter.value);
+  queue.replaceChildren();
+  resultCount.textContent = visible.length + (visible.length === 1 ? ' obligation' : ' obligations');
+  for (const record of visible) {
+    const details = document.createElement('details');
+    details.className = 'record';
+    const summary = document.createElement('summary');
+    summary.append(record.title);
+    const context = document.createElement('span');
+    context.textContent = record.place + ' · ' + record.state;
+    summary.append(context);
+    const facts = document.createElement('dl');
+    for (const [label, value] of [['Local observation', record.event], ['Evidence returned to contract', record.evidence], ['Suggested internal action', record.next]]) {
+      const title = document.createElement('dt');
+      title.textContent = label;
+      const description = document.createElement('dd');
+      description.textContent = value;
+      facts.append(title, description);
+    }
+    details.append(summary, facts);
+    queue.append(details);
+  }
+}
+filter.addEventListener('change', render);
+render();
+</script>
+</html>

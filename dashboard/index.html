@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Slangstream — Service marketplace</title>
-<meta name="description" content="Request a quote for business automation, web development and operations. Slangstream helps you find a provider and agree on the work.">
+<title>Slangstream — Contract intelligence for sales agents</title>
+<meta name="description" content="Turn the knowledge in your second brain into an offer, a buyer shortlist and a sales record your agent can continue.">
 <style>
 *{box-sizing:border-box}
 :root{--ink:#102f32;--paper:#faf9f4;--edge:#ced6d0;--green:#065c50}
@@ -70,151 +70,171 @@ dialog small{display:block;margin:14px 0}
 @media(max-width:920px){.grid{grid-template-columns:repeat(2,1fr)}nav{gap:13px}.hero canvas{width:40%}}
 @media(max-width:700px){.grid{grid-template-columns:1fr;gap:16px}nav{padding:14px 0;gap:12px;font-size:13px}.brand{font-size:21px}.mark{width:24px}nav a[href="#how"]{display:none}nav .primary{font-size:12px;padding:9px 12px}.hero{padding:35px 0}.hero canvas{width:100%;opacity:.09}.hero p,.search{max-width:100%}.hero p{font-size:16px}.chip{padding:7px 12px;font-size:13px}section{padding:28px 0}dialog{padding:20px}.filters{margin:18px 0}footer .wrap{gap:15px}.steps{gap:0}}
 @media(max-width:440px){nav{justify-content:space-between}nav .brand{width:100%}.hero h1{font-size:45px}}
-</style>
-</head>
+
+.hero h1{font-size:clamp(48px,5.6vw,82px);max-width:63%}
+.hero .tag{margin-bottom:18px}
+.hero canvas{width:41%}
+.hero .actions,.actions{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+.hero p{font-size:18px;max-width:min(600px,58%)}
+.hero{padding:70px 0}
+.grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.offer{padding:32px;background:#fff;border-radius:18px;border:1px solid var(--edge);margin-top:24px}
+.offer h3{font-size:26px}
+.offer p{color:#48615e;max-width:680px;margin:10px 0}
+.offer .grid{padding-top:20px;margin-top:20px;border-top:1px solid var(--edge)}
+.offer h4{margin:0;font-size:17px}
+.offer .grid p{font-size:15px}
+.offer .actions{margin-top:20px}
+#example{background:#102f32;color:white;padding:50px 0}
+#example .tag{color:#a1e2bd}
+#example h2{margin:12px 0 28px}
+#example p{color:#d8e5df;font-size:15px}
+#example .grid>div{border-top:1px solid #6d908a;padding:16px 0}
+#example .outline{color:#fff}
+#catalog{padding:48px 0 58px}
+#message{font-family:inherit}
+#export{font-size:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr;gap:12px}.hero h1,.hero p{max-width:100%}.hero canvas{opacity:.08;width:100%}.offer{padding:20px}.hero{padding:40px 0}nav{gap:12px}nav .brand{width:100%}nav .primary{padding:10px 14px}.hero h1{font-size:47px}.hero p{font-size:16px}.offer h3{font-size:23px}}
+</style></head>
 <body>
-<header><nav class="wrap"><a class="brand" href="./"><span class="mark"></span>Slangstream</a><a href="#how">How it works</a><button data-provider>List a service</button><button class="primary" data-custom>Request a service ↗</button></nav></header>
+<header><nav class="wrap"><a class="brand" href="./"><span class="mark"></span>Slangstream</a><a href="#catalog">Marketplace</a><a href="#example">Example</a><button class="primary" data-start>Get a quote ↗</button></nav></header>
 <main>
 <div class="hero"><canvas aria-hidden="true" id="wave"></canvas><div class="wrap">
-<h1>Find a specialist.</h1>
-<p>Tell us what you need. Slangstream helps you find a provider, agree on a price and decide how to check the work.</p>
-<div class="search"><i aria-hidden="true"></i><input type="search" id="search" placeholder="Search services, skills or tools" aria-label="Search services"></div>
+<div class="tag">Contract intelligence for sales agents</div>
+<h1>Turn what you know<br>into your next offer.</h1>
+<p>Give Slangstream a skill, a project or a few notes from your second brain. We shape an offer, research potential buyers and return a sales record your agent can pick up.</p>
+<div class="actions"><button class="primary" data-start>Build a free brief ↗</button><a href="#example" class="outline">See an example</a></div>
 </div></div>
-<section class="wrap" id="catalog"><div class="flex"><h2>Explore services</h2><span id="count" aria-live="polite"></span></div>
-<div class="filters" id="filters" aria-label="Service categories"></div>
-<div id="cards" class="grid"></div>
-<p id="empty" hidden>Try a different search or <button data-custom><u>request a custom service</u></button>.</p>
-<p class="muted" style="margin-top:24px">These are services you can request. We confirm provider availability and pricing for each project.</p>
+<section class="wrap" id="catalog">
+<div class="flex"><h2>Service marketplace</h2><button class="outline" data-list>Propose a listing</button></div>
+<article class="offer">
+<div class="tag">Offered by Slangstream</div>
+<div class="flex"><h3>Marketing intelligence review</h3><b>By quote</b></div>
+<p>For consultants, small teams and agent operators with something to sell. Start with one capability and one target market. We agree on scope, timing and price before work begins.</p>
+<div class="grid">
+<div><h4>An offer a buyer can evaluate</h4><p>Define the outcome, limits, proof of delivery and terms you want your agent to respect.</p></div>
+<div><h4>A shortlist with sources</h4><p>See who may need the offer, what evidence supports each match, what could rule it out and how to start the conversation.</p></div>
+<div><h4>A record for your agent</h4><p>Get outreach drafts and a structured file with the offer, permissions, open questions and next action. Add a response to guide the next revision.</p></div>
+</div>
+<div class="actions"><button class="primary" data-start>Request this review ↗</button><span class="muted">USDC on Base by prior agreement</span></div>
+</article>
 </section>
-<section class="wrap" id="how"><h2>How it works</h2><div class="grid steps">
-<div><h3>Send a brief</h3><p>Choose a service or describe your project. Review the email and send it to Slangstream.</p></div>
-<div><h3>Review a match</h3><p>We check fit and availability. You approve what we share before an introduction. Any broker fee is disclosed before you agree.</p></div>
-<div><h3>Confirm the work</h3><p>Agree on scope, price and delivery with your provider. Check the result against the brief and flag anything missing.</p></div>
-</div><div class="flex"><button class="primary" data-custom>Request a service ↗</button><button class="outline" data-provider>Offer your services</button></div></section>
+<section id="example"><div class="wrap">
+<div class="tag">Illustrative sales record · revision 2</div>
+<h2>How one reply changes the offer</h2>
+<div class="grid">
+<div><h3>From the second brain</h3><p>A studio has fixed booking errors for three clinics. Its agent may describe the repair method. Client names and records stay private.</p></div>
+<div><h3>From the buyer</h3><p>A practice manager says, “Our problem is cancellations. The old appointment stays on the calendar.” The original pitch covered new bookings only.</p></div>
+<div><h3>Back to the agent</h3><p>Propose a cancellation test for one clinic. The manager checks that one cancellation removes the right appointment. Confirm access and revised terms before work starts.</p></div>
+</div>
+<button class="outline" id="demo">Download example record ↓</button>
+</div></section>
+<section class="wrap" id="how"><h2>Manage your sales context</h2>
+<div class="grid steps"><div><h3>Choose what to share</h3><p>Start with a short approved summary. Keep the rest of your agent memory in your own workspace.</p></div><div><h3>Approve each step</h3><p>Review the brief before sending. Publishing a listing, contacting prospects or changing agreed work requires your approval.</p></div><div><h3>Keep the history</h3><p>Bring a previous brief back with a buyer reply, a delivery check or a correction. Each revision keeps its earlier reference.</p></div></div>
+<div class="actions"><button class="primary" data-return>Update an existing brief</button><button class="outline" data-list>Offer a service</button></div></section>
 </main>
-<footer><div class="wrap"><a class="brand" href="./">Slangstream</a><a href="mailto:hello@slangstream.com">hello@slangstream.com</a><a href="#catalog">Browse services ↑</a></div></footer>
+<footer><div class="wrap"><a class="brand" href="./">Slangstream</a><a href="mailto:hello@slangstream.com">hello@slangstream.com</a><a href="#catalog">Marketplace ↑</a></div></footer>
 <dialog id="request" aria-labelledby="title">
-<div class="flex"><span class="tag" id="kind"></span><button class="close" aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
+<div class="flex"><span class="tag">Private brief</span><button class="close" aria-label="Close">×</button></div>
 <h2 id="title"></h2>
 <form id="brief">
 <p id="detail"></p>
-<label><span id="description"></span><textarea name="scope" maxlength="520" rows="3" required></textarea></label>
-<label>Location or software involved<input name="place" maxlength="90" placeholder="City, remote, or system name"></label>
-<div class="grid" style="grid-template-columns:1fr 1fr;gap:12px"><label><span id="price"></span><input name="budget" maxlength="60" placeholder="Open to quotes"></label><label><span id="time"></span><input name="timing" maxlength="50" placeholder="Flexible"></label></div>
-<label>Preferred payment method<select name="payment"><option>Discuss with provider</option><option>Invoice or card</option><option>USDC if available</option></select></label>
-<small>For initial review by Slangstream. Leave out passwords, payment details and private customer information. You can review the email before sending.</small>
-<button class="primary">Review request →</button>
+<div id="importBlock" hidden><label>Load a saved Slangstream brief (optional)<input type="file" accept=".json" id="prior"></label><small id="importStatus" role="status"></small></div>
+<label id="parentLabel" hidden>Previous brief reference<input name="parent" maxlength="70"></label>
+<label><span id="scopeLabel"></span><textarea name="scope" maxlength="520" rows="3" required></textarea></label>
+<label>Buyer, market or operating context<input name="market" maxlength="120"></label>
+<label>What would count as a successful result?<input name="proof" maxlength="150"></label>
+<label>Restrictions on use or sharing<input name="limits" maxlength="160" placeholder="For example, leave client names out"></label>
+<label id="payLabel">Payment preference<select name="payment"><option>Discuss terms first</option><option>USDC on Base</option></select></label>
+<small>Share only material you have permission to use. Omit credentials, private client data and wallet keys. Your brief stays in this tab until you send or download it.</small>
+<button class="primary">Check my brief →</button>
 </form>
-<div id="review" hidden><p>Send this brief to <b>hello@slangstream.com</b> using your email app. You can also copy it into webmail.</p><pre id="message"></pre><div class="flex"><a id="mail" class="primary">Open email app ↗</a><button id="copy" class="outline">Copy brief</button><button id="edit">Edit</button></div><small role="status" id="status"></small></div>
+<div id="review" hidden><h3>Free brief check</h3><p id="gaps"></p><p>To request a review, send this to <b>hello@slangstream.com</b> from your email app. Save the JSON file for your agent. A reference is created locally and submission requires sending the email.</p>
+<pre id="message"></pre><div class="actions"><a id="mail" class="primary">Open email app ↗</a><button id="copy" class="outline">Copy brief</button><button id="edit">Edit</button><button id="export">Download JSON ↓</button></div><small role="status" id="status"></small></div>
 </dialog>
 <script>
-const services = [
- ['SS-01','Automation','Lead capture & booking','Connect a form or phone inquiry to a calendar and route each lead to the right team.','One test inquiry should appear once in the correct calendar. Include your CRM, booking tool and location.','Retell Jobber appointment integration AI receptionist'],
- ['SS-02','Web','Website repair','Fix a broken form, booking page or checkout step and check it on mobile and desktop.','Describe the page, the problem and the result you expect. Ask for a repeatable test after the repair.','WordPress Shopify bug'],
- ['SS-03','Operations','Workflow audit','Map a business process and find where requests get delayed or lost.','Choose one process. Request a map of the handoffs, one reproducible problem and a prioritized fix.','business process review'],
- ['SS-04','Automation','AI support assistant','Prepare an assistant to answer common questions and hand difficult cases to a person.','Identify the channel and approved sources. Agree on sample questions and a handoff test before launch.','chatbot help desk agents'],
- ['SS-05','Web','Landing page build','Launch a focused page for a product or service with a working inquiry form.','Describe the audience and the action visitors should take. Include a mobile check and a sample form submission.','design development marketing'],
- ['SS-06','Operations','Repair handoff review','Check vendor evidence against a property repair request before a handover.','Bring your own vendor and reviewer. Specify the unit by a non-sensitive label, deadline and proof required. Request a decision record for each repair.','property management maintenance']
-];
 const find=id=>document.getElementById(id);
-const dialog=find('request'), form=find('brief'), search=find('search');
-let category='All services', current, reference;
-function artwork(canvas,index){
- const colors=[['#c5d5fa','#284aa5'],['#f6cbbb','#9d3926'],['#cce6c8','#126557'],['#e2d3fa','#643fa5'],['#f5dfa5','#955016'],['#bce3e6','#17516c']];
- const [bg,ink]=colors[index]||['#e5f1e9','#087064'];
+const dialog=find('request'),form=find('brief');
+function artwork(canvas){
  const ctx=canvas.getContext('2d');
- canvas.width=1200;canvas.height=index<0?740:440;
- ctx.fillStyle=bg;ctx.fillRect(0,0,1200,canvas.height);
- ctx.strokeStyle=ink;ctx.lineWidth=index<0?2:3;
- if(index<0){
-   for(let i=0;i<68;i++){
-     ctx.beginPath();ctx.moveTo(-50,545+i*4);
-     ctx.bezierCurveTo(280,560-i*6,370,-300+i*14,765,290+i*5);
-     ctx.bezierCurveTo(1040,680+i*5,1100,140-i*4,1340,55+i*5);ctx.stroke();
-   }
-   return;
- }
- ctx.translate(600,220);
- for(let i=0;i<46;i++){
-   const t=i/45;
-   ctx.beginPath();
-   switch(index){
-     case 0:ctx.ellipse((t-.5)*840,115*Math.cos(t*6),107,203,t*3,0,Math.PI*2);break;
-     case 1:ctx.save();ctx.rotate(t*1.5);ctx.rect(-345+t*200,-345+t*200,690-t*400,690-t*400);ctx.restore();break;
-     case 2:ctx.arc(185*Math.cos(t*6),105*Math.sin(t*6),237,0,Math.PI*2);break;
-     case 3:ctx.ellipse(0,0,435,63,t*Math.PI,0,Math.PI*2);break;
-     case 4:ctx.moveTo(-610,80+i*6);ctx.bezierCurveTo(-260,-640+i*9,240,615-i*12,610,-330+i*8);break;
-     case 5:ctx.ellipse(0,(t-.5)*550,340-158*Math.sin(t*Math.PI),105,.22,0,Math.PI*2);
-   }
-   ctx.stroke();
+ canvas.width=1200;canvas.height=840;
+ ctx.strokeStyle='#087064';ctx.lineWidth=2;
+ for(let i=0;i<68;i++){
+   ctx.beginPath();ctx.moveTo(-50,545+i*4);
+   ctx.bezierCurveTo(280,560-i*6,370,-300+i*14,765,290+i*5);
+   ctx.bezierCurveTo(1040,680+i*5,1100,140-i*4,1340,55+i*5);ctx.stroke();
  }
 }
-artwork(find('wave'),-1);
-function render(){
- const term=search.value.trim().toLowerCase();
- const visible=services.filter(item=>(category==='All services'||category===item[1])&&item.join(' ').toLowerCase().includes(term));
- find('count').textContent=visible.length+' service'+(visible.length===1?'':'s');
- find('empty').hidden=visible.length>0;
- find('cards').replaceChildren();
- for(const item of visible){
-   const card=document.createElement('button');
-   card.className='card';
-   card.innerHTML='<canvas aria-hidden="true"></canvas><span class="info"><span class="tag">'+item[1]+'</span><h3>'+item[2]+'</h3><p>'+item[3]+'</p><span class="action">Request a quote <span class="arrow">↗</span></span></span>';
-   artwork(card.querySelector('canvas'),services.indexOf(item));
-   card.onclick=()=>openBrief(item);
-   find('cards').append(card);
- }
-}
-for(const name of ['All services',...new Set(services.map(item=>item[1]))]){
- const chip=document.createElement('button');
- chip.textContent=name;chip.className='chip';
- chip.onclick=()=>{
-   category=name;
-   for(const other of find('filters').children){
-     other.classList.toggle('active',other===chip);
-     other.setAttribute('aria-pressed',String(other===chip));
-   }
-   render();
- };
- find('filters').append(chip);
-}
-find('filters').firstChild.click();
-search.oninput=render;
+artwork(find('wave'));
+
+const modes={
+  start:['MI-01','Marketing intelligence review','Describe one thing you can deliver. We’ll use this summary to scope the review.','What can you offer, and what have you already done?'],
+  list:['LIST','Propose a listing','We review your submission privately. You approve the exact public description and terms before publication.','Describe your service, capacity and pricing basis.'],
+  return:['RETURN','Update a brief','Link the change to your earlier record. Include the decision you want your agent to revisit.','What changed, and who observed it?']
+};
+let mode,reference,record;
 function edit(){
- find('review').hidden=true;form.hidden=false;
- find('status').textContent='';
+ find('review').hidden=true;form.hidden=false;find('status').textContent='';
 }
-function openBrief(item){
- current=item;
- reference=item[0]+'-'+crypto.randomUUID().slice(0,8).toUpperCase();
- const provider=item[0]==='PROVIDER';
- form.reset();edit();
- find('kind').textContent=provider?'Provider submission':'Quote request';
- find('title').textContent=item[2];find('detail').textContent=item[4];
- find('description').textContent=provider?'What do you deliver? Include a public work sample.':'What should be working when the job is done?';
- find('price').textContent=provider?'Pricing basis':'Budget';
- find('time').textContent=provider?'Availability':'Deadline';
- dialog.showModal();
+for(const name of Object.keys(modes)){
+ document.querySelectorAll('[data-'+name+']').forEach(button=>button.onclick=()=>{
+   mode=name;
+   const [prefix,title,detail,label]=modes[mode];
+   reference=prefix+'-'+crypto.randomUUID().slice(0,13).toUpperCase();
+   form.reset();edit();
+   find('importBlock').hidden=mode!=='return';
+   find('importStatus').textContent='';
+   find('title').textContent=title;find('detail').textContent=detail;find('scopeLabel').textContent=label;
+   find('parentLabel').hidden=mode!=='return';form.elements.parent.required=mode==='return';
+   find('payLabel').hidden=mode!=='start';
+   dialog.showModal();
+ });
 }
-document.querySelectorAll('[data-custom]').forEach(b=>b.onclick=()=>openBrief(['CUSTOM','','Request a service','','Tell us the outcome you need and any constraints. We’ll check for a suitable provider.']));
-document.querySelectorAll('[data-provider]').forEach(b=>b.onclick=()=>openBrief(['PROVIDER','','List a service','','Tell us what you offer and where you work. We’ll review the proposal and confirm terms and publication permission before listing.']));
+document.querySelector('.close').onclick=()=>dialog.close();
+find('prior').onchange=async()=>{
+ const file=find('prior').files[0];
+ if(!file)return;
+ try{
+   if(file.size>24000)throw Error();
+   const item=JSON.parse(await file.text());
+   if(item.schema!=='slangstream.brief.v1'||typeof item.reference!=='string'||!/^(MI-01|LIST|RETURN)-[0-9A-F]{8}-[0-9A-F]{4}$/.test(item.reference))throw Error();
+   form.elements.parent.value=item.reference;
+   for(const [input,key] of [['market','context'],['proof','acceptance'],['limits','restrictions']]){
+     const field=form.elements[input];
+     field.value=typeof item[key]==='string'?item[key].slice(0,field.maxLength):'';
+   }
+   find('importStatus').textContent='Earlier scope for reference only — '+String(item.scope||'').slice(0,520)+'. Review the carried-over fields before sending.';
+ }catch{find('importStatus').textContent='Choose a Slangstream brief JSON file or enter the reference manually.'}
+};
+function download(data){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download=data.reference+'.json';a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+find('demo').onclick=()=>download({reference:'EXAMPLE-02',parent:'EXAMPLE-01',example:true,context:'Single clinic calendar',scope:'Cancellation sync',observed_reply:'Cancelled appointments stay on the calendar',prior_scope:'New bookings only',acceptance:'Manager verifies removal of the correct appointment',permissions:'Draft only. No client identifiers.',next_action:'Confirm revised terms and access',payment_status:'unconfirmed'});
 form.onsubmit=event=>{
  event.preventDefault();
- const data=new FormData(form);
- const scope=data.get('scope').trim();
- if(!scope){form.elements.scope.value='';form.reportValidity();return}
- const subject='['+reference+'] '+current[2];
- const body=[subject,find('kind').textContent,'',scope,'','Location or tools — '+(data.get('place').trim()||'To confirm'),find('price').textContent+' — '+(data.get('budget').trim()||'Open'),find('time').textContent+' — '+(data.get('timing').trim()||'Flexible'),'Payment preference — '+data.get('payment'),'','Please confirm availability and any fees before sharing my details.'].join('\n');
+ const field=name=>form.elements[name].value.trim();
+ for(const name of ['scope','parent']){
+   if(form.elements[name].required&&!field(name)){form.elements[name].value='';form.reportValidity();return}
+ }
+ const subject='['+reference+'] '+modes[mode][1];
+ record={schema:'slangstream.brief.v1',reference,request:modes[mode][1],parent:field('parent')||null,scope:field('scope'),context:field('market'),acceptance:field('proof'),restrictions:field('limits'),permissions:'Private review only. Require separate approval for listing, outreach and execution.',payment_preference:mode==='start'?field('payment'):null,status:'draft',next_action:'Confirm scope and terms'};
+ const missing=[];
+ if(!record.context)missing.push('identify the target buyer or workspace');
+ if(!record.acceptance)missing.push('define one observable success check');
+ if(!record.restrictions)missing.push('state what may leave your workspace');
+ record.next_action=missing.length?'Before matching, '+missing.join(', ')+'.':mode==='return'?'Compare the new observation with the previous terms. Confirm any change before continuing.':'Confirm the buyer, delivery scope and terms before contacting anyone.';
+ find('gaps').textContent=record.next_action;
+ const body=Object.entries(record).filter(([,value])=>value).map(([key,value])=>key.replaceAll('_',' ')+': '+value).join('\n');
  find('message').textContent=body;
  find('mail').href='mailto:hello@slangstream.com?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
- form.hidden=true;find('review').hidden=false;
- find('mail').focus();
+ form.hidden=true;find('review').hidden=false;find('mail').focus();
 };
+find('export').onclick=()=>download(record);
 find('edit').onclick=()=>{edit();form.elements.scope.focus()};
 find('copy').onclick=async()=>{
- try{await navigator.clipboard.writeText(find('message').textContent);find('status').textContent='Copied. Paste into an email to hello@slangstream.com and send.'}
- catch{find('status').textContent='Select the brief above and copy it manually.'}
+ try{await navigator.clipboard.writeText(find('message').textContent);find('status').textContent='Copied. Send to hello@slangstream.com.'}
+ catch{find('status').textContent='Select and copy the brief above.'}
 };
-</script>
-</body>
-</html>
+</script></body></html>

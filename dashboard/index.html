@@ -1,68 +1,220 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Slangstream | Contract operations</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slangstream — Service marketplace</title>
+<meta name="description" content="Request a quote for business automation, web development and operations. Slangstream helps you find a provider and agree on the work.">
 <style>
-:root{color-scheme:dark;--ink:#eff5fa;--muted:#a5b6c9;--line:#2a3c51;--panel:#162336;--accent:#9ef2ce}
-*{box-sizing:border-box}body{margin:0;background:#0d1726;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
-header,main{max-width:1080px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}header strong{font-size:1.25rem}header span,small,.muted{color:var(--muted)}h1{font-size:clamp(2.2rem,6vw,4rem);line-height:1.05;margin:24px 0 12px;letter-spacing:-.04em}h2{line-height:1.2}section{margin:32px 0}a{color:var(--accent)}.intro{max-width:63ch}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.card,.record{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}.card strong{display:block;font-size:1.9rem;color:var(--accent)}.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.toolbar h2{margin:0}select{margin-left:.5rem;background:var(--panel);color:inherit;border:1px solid var(--muted);border-radius:8px;padding:8px;font:inherit}summary{cursor:pointer;font-weight:650}summary span{display:block;margin-left:18px;color:var(--muted);font-weight:400}details{margin:10px 0}dt{color:var(--accent);font-weight:600}dd{margin:0 0 8px}button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+*{box-sizing:border-box}
+:root{--ink:#102f32;--paper:#faf9f4;--edge:#ced6d0;--green:#065c50}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Arial,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button,a{cursor:pointer;color:inherit;text-decoration:none}
+button{border:0;background:none;padding:0}
+button:hover,a:hover{text-decoration:underline;text-underline-offset:4px}
+:focus-visible{outline:3px solid #536de3;outline-offset:3px}
+.wrap{width:min(1190px,90%);margin:auto}
+header,footer{border-bottom:1px solid var(--edge)}
+nav,.flex,.filters,footer .wrap{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+nav{min-height:80px;font-size:15px}
+.brand{margin-right:auto;font-weight:750;letter-spacing:-1.2px;font-size:25px;display:flex;gap:10px;align-items:center}
+.mark{width:32px;height:28px;transform:skew(-24deg);background:repeating-linear-gradient(0deg,var(--green) 0 6px,transparent 6px 10px);border-radius:7px}
+.primary,.outline,.chip{display:inline-block;padding:11px 20px;border-radius:30px;font-weight:550;font-size:14px}
+.primary,.chip.active{background:var(--ink);color:white}
+.primary:hover{background:var(--green);text-decoration:none}
+.outline,.chip{border:1px solid #bdc9c2}
+.hero{position:relative;padding:58px 0 48px;overflow:hidden;border-bottom:1px solid var(--edge);background:#e5f1e9}
+.hero canvas{position:absolute;right:0;top:0;height:100%;width:47%}
+.hero .wrap{position:relative}
+h1,h2,h3,p{margin:0}
+h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.05em;line-height:1.06}
+h1{font-size:clamp(50px,5.8vw,88px)}
+.hero p{max-width:min(570px,54%);margin:18px 0 25px;font-size:18px;color:#365652}
+.search{display:flex;align-items:center;gap:14px;background:white;border:1px solid #bccfc4;border-radius:40px;max-width:min(540px,53%);padding:15px 24px}
+.search i{width:16px;height:16px;border:2px solid;border-radius:50%;position:relative}
+.search i:after{content:'';position:absolute;top:12px;left:11px;width:8px;height:2px;background:currentColor;transform:rotate(45deg)}
+.search input{border:none;background:none;min-width:0;flex:1}
+.search:focus-within{outline:2px solid var(--green)}
+.search input:focus{outline:none}
+section{padding:42px 0}
+h2{font-size:clamp(34px,3vw,50px)}
+.flex{justify-content:space-between;gap:12px}
+.filters{gap:8px;margin:23px 0}
+.chip{padding:8px 16px;font-weight:400}
+.chip:hover{border-color:var(--ink);text-decoration:none}
+#count,small,.muted{color:#536b68;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.card{text-align:left;overflow:hidden;border-radius:16px;border:1px solid var(--edge);background:white;display:flex;flex-direction:column;transition:transform .18s,border-color .18s}
+.card:hover{transform:translateY(-3px);border-color:var(--green);text-decoration:none}
+canvas{display:block;width:100%;height:142px}
+.info{padding:21px;display:flex;flex-direction:column;flex:1;width:100%}
+.tag{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:var(--green);font-weight:bold}
+h3{margin:7px 0;font-size:21px;letter-spacing:-.6px;line-height:1.22}
+.info p,.steps p,dialog p{font-size:15px;color:#48615e;margin:4px 0 20px}
+.action{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #dce2df;margin-top:auto;padding-top:14px;font-size:14px;font-weight:bold}
+.arrow{font-size:20px;line-height:1}
+.steps{margin-top:25px}
+#how,footer{border-top:1px solid var(--edge)}
+footer .wrap{padding:24px 0;font-size:14px}
+dialog{color:inherit;border:0;padding:32px;width:min(94%,570px);max-height:91dvh;border-radius:20px;background:var(--paper)}
+dialog::backdrop{background:#06272999}
+dialog h2{font-size:36px;margin:15px 0}
+.close{font-size:27px;width:38px;border-radius:50%;border:1px solid var(--edge)}
+label{display:block;font-size:14px;font-weight:bold;margin:12px 0}
+textarea,select,form input{width:100%;background:white;border:1px solid #a0b5ac;padding:10px;border-radius:8px;margin-top:5px;font-weight:400}
+textarea{resize:vertical}
+dialog small{display:block;margin:14px 0}
+#message{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;border:1px solid var(--edge);background:white;border-radius:10px}
+[hidden]{display:none!important}
+@media(max-width:920px){.grid{grid-template-columns:repeat(2,1fr)}nav{gap:13px}.hero canvas{width:40%}}
+@media(max-width:700px){.grid{grid-template-columns:1fr;gap:16px}nav{padding:14px 0;gap:12px;font-size:13px}.brand{font-size:21px}.mark{width:24px}nav a[href="#how"]{display:none}nav .primary{font-size:12px;padding:9px 12px}.hero{padding:35px 0}.hero canvas{width:100%;opacity:.09}.hero p,.search{max-width:100%}.hero p{font-size:16px}.chip{padding:7px 12px;font-size:13px}section{padding:28px 0}dialog{padding:20px}.filters{margin:18px 0}footer .wrap{gap:15px}.steps{gap:0}}
+@media(max-width:440px){nav{justify-content:space-between}nav .brand{width:100%}.hero h1{font-size:45px}}
 </style>
-<header><strong>Slangstream</strong><span>Sample workspace</span></header>
+</head>
+<body>
+<header><nav class="wrap"><a class="brand" href="./"><span class="mark"></span>Slangstream</a><a href="#how">How it works</a><button data-provider>List a service</button><button class="primary" data-custom>Request a service ↗</button></nav></header>
 <main>
-<h1>Contract operations</h1>
-<p class="intro muted">Follow each obligation from the place where work occurs through the return of evidence to the shared contract. Illustrative records only. Live operations are disconnected.</p>
-<section class="grid" id="metrics" aria-label="Sample contract counts"></section>
-<section aria-labelledby="queue-title">
-<div class="toolbar"><h2 id="queue-title">Obligations</h2><label>Filter by state <select id="filter"><option value="">All states</option><option>Awaiting evidence</option><option>Review required</option><option>Closed</option></select></label></div>
-<p id="result-count" class="muted" role="status"></p>
-<div id="queue"></div>
+<div class="hero"><canvas aria-hidden="true" id="wave"></canvas><div class="wrap">
+<h1>Find a specialist.</h1>
+<p>Tell us what you need. Slangstream helps you find a provider, agree on a price and decide how to check the work.</p>
+<div class="search"><i aria-hidden="true"></i><input type="search" id="search" placeholder="Search services, skills or tools" aria-label="Search services"></div>
+</div></div>
+<section class="wrap" id="catalog"><div class="flex"><h2>Explore services</h2><span id="count" aria-live="polite"></span></div>
+<div class="filters" id="filters" aria-label="Service categories"></div>
+<div id="cards" class="grid"></div>
+<p id="empty" hidden>Try a different search or <button data-custom><u>request a custom service</u></button>.</p>
+<p class="muted" style="margin-top:24px">These are services you can request. We confirm provider availability and pricing for each project.</p>
 </section>
-<section class="card" aria-labelledby="engine-title"><h2 id="engine-title">Contract engine</h2><p class="muted">The existing Stream service handles contract state on Railway. This dashboard uses examples until a private, authenticated connection supplies real obligations and evidence.</p><a href="https://railway.com/project/9319d4b2-d537-4f2b-85b5-48635ef9964f?environmentId=383380e2-ecf8-481a-aaaf-e9eab9d35fe0">Open Railway project</a></section>
+<section class="wrap" id="how"><h2>How it works</h2><div class="grid steps">
+<div><h3>Send a brief</h3><p>Choose a service or describe your project. Review the email and send it to Slangstream.</p></div>
+<div><h3>Review a match</h3><p>We check fit and availability. You approve what we share before an introduction. Any broker fee is disclosed before you agree.</p></div>
+<div><h3>Confirm the work</h3><p>Agree on scope, price and delivery with your provider. Check the result against the brief and flag anything missing.</p></div>
+</div><div class="flex"><button class="primary" data-custom>Request a service ↗</button><button class="outline" data-provider>Offer your services</button></div></section>
 </main>
+<footer><div class="wrap"><a class="brand" href="./">Slangstream</a><a href="mailto:hello@slangstream.com">hello@slangstream.com</a><a href="#catalog">Browse services ↑</a></div></footer>
+<dialog id="request" aria-labelledby="title">
+<div class="flex"><span class="tag" id="kind"></span><button class="close" aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
+<h2 id="title"></h2>
+<form id="brief">
+<p id="detail"></p>
+<label><span id="description"></span><textarea name="scope" maxlength="520" rows="3" required></textarea></label>
+<label>Location or software involved<input name="place" maxlength="90" placeholder="City, remote, or system name"></label>
+<div class="grid" style="grid-template-columns:1fr 1fr;gap:12px"><label><span id="price"></span><input name="budget" maxlength="60" placeholder="Open to quotes"></label><label><span id="time"></span><input name="timing" maxlength="50" placeholder="Flexible"></label></div>
+<label>Preferred payment method<select name="payment"><option>Discuss with provider</option><option>Invoice or card</option><option>USDC if available</option></select></label>
+<small>For initial review by Slangstream. Leave out passwords, payment details and private customer information. You can review the email before sending.</small>
+<button class="primary">Review request →</button>
+</form>
+<div id="review" hidden><p>Send this brief to <b>hello@slangstream.com</b> using your email app. You can also copy it into webmail.</p><pre id="message"></pre><div class="flex"><a id="mail" class="primary">Open email app ↗</a><button id="copy" class="outline">Copy brief</button><button id="edit">Edit</button></div><small role="status" id="status"></small></div>
+</dialog>
 <script>
-const records = [
-  {title:'Confirm workshop handoff', place:'Workshop · receiving station', state:'Awaiting evidence', event:'A handoff was reported by the delivery team.', evidence:'The designated receiver has yet to attest receipt.', next:'Queue an internal evidence request for the receiving team.'},
-  {title:'Reconcile installation sign-off', place:'Installation site · north entrance', state:'Review required', event:'Two observers reported different completion times.', evidence:'Both observations are attached to the same obligation. Their difference is unresolved.', next:'Queue a review with both observations and the agreed completion criteria.'},
-  {title:'Close equipment return', place:'Depot · returns desk', state:'Closed', event:'Equipment was returned within the agreed window.', evidence:'The depot receipt and authorized acknowledgment refer to the same handoff and obligation.', next:'The verified return closes this obligation. No action is due.'}
+const services = [
+ ['SS-01','Automation','Lead capture & booking','Connect a form or phone inquiry to a calendar and route each lead to the right team.','One test inquiry should appear once in the correct calendar. Include your CRM, booking tool and location.','Retell Jobber appointment integration AI receptionist'],
+ ['SS-02','Web','Website repair','Fix a broken form, booking page or checkout step and check it on mobile and desktop.','Describe the page, the problem and the result you expect. Ask for a repeatable test after the repair.','WordPress Shopify bug'],
+ ['SS-03','Operations','Workflow audit','Map a business process and find where requests get delayed or lost.','Choose one process. Request a map of the handoffs, one reproducible problem and a prioritized fix.','business process review'],
+ ['SS-04','Automation','AI support assistant','Prepare an assistant to answer common questions and hand difficult cases to a person.','Identify the channel and approved sources. Agree on sample questions and a handoff test before launch.','chatbot help desk agents'],
+ ['SS-05','Web','Landing page build','Launch a focused page for a product or service with a working inquiry form.','Describe the audience and the action visitors should take. Include a mobile check and a sample form submission.','design development marketing'],
+ ['SS-06','Operations','Repair handoff review','Check vendor evidence against a property repair request before a handover.','Bring your own vendor and reviewer. Specify the unit by a non-sensitive label, deadline and proof required. Request a decision record for each repair.','property management maintenance']
 ];
-const metrics = document.querySelector('#metrics');
-const queue = document.querySelector('#queue');
-const filter = document.querySelector('#filter');
-const resultCount = document.querySelector('#result-count');
-for (const option of Array.from(filter.options).slice(1)) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const count = document.createElement('strong');
-  count.textContent = records.filter(record => record.state === option.value).length;
-  card.append(count, option.textContent);
-  metrics.append(card);
+const find=id=>document.getElementById(id);
+const dialog=find('request'), form=find('brief'), search=find('search');
+let category='All services', current, reference;
+function artwork(canvas,index){
+ const colors=[['#c5d5fa','#284aa5'],['#f6cbbb','#9d3926'],['#cce6c8','#126557'],['#e2d3fa','#643fa5'],['#f5dfa5','#955016'],['#bce3e6','#17516c']];
+ const [bg,ink]=colors[index]||['#e5f1e9','#087064'];
+ const ctx=canvas.getContext('2d');
+ canvas.width=1200;canvas.height=index<0?740:440;
+ ctx.fillStyle=bg;ctx.fillRect(0,0,1200,canvas.height);
+ ctx.strokeStyle=ink;ctx.lineWidth=index<0?2:3;
+ if(index<0){
+   for(let i=0;i<68;i++){
+     ctx.beginPath();ctx.moveTo(-50,545+i*4);
+     ctx.bezierCurveTo(280,560-i*6,370,-300+i*14,765,290+i*5);
+     ctx.bezierCurveTo(1040,680+i*5,1100,140-i*4,1340,55+i*5);ctx.stroke();
+   }
+   return;
+ }
+ ctx.translate(600,220);
+ for(let i=0;i<46;i++){
+   const t=i/45;
+   ctx.beginPath();
+   switch(index){
+     case 0:ctx.ellipse((t-.5)*840,115*Math.cos(t*6),107,203,t*3,0,Math.PI*2);break;
+     case 1:ctx.save();ctx.rotate(t*1.5);ctx.rect(-345+t*200,-345+t*200,690-t*400,690-t*400);ctx.restore();break;
+     case 2:ctx.arc(185*Math.cos(t*6),105*Math.sin(t*6),237,0,Math.PI*2);break;
+     case 3:ctx.ellipse(0,0,435,63,t*Math.PI,0,Math.PI*2);break;
+     case 4:ctx.moveTo(-610,80+i*6);ctx.bezierCurveTo(-260,-640+i*9,240,615-i*12,610,-330+i*8);break;
+     case 5:ctx.ellipse(0,(t-.5)*550,340-158*Math.sin(t*Math.PI),105,.22,0,Math.PI*2);
+   }
+   ctx.stroke();
+ }
 }
-function render() {
-  const visible = records.filter(record => !filter.value || record.state === filter.value);
-  queue.replaceChildren();
-  resultCount.textContent = visible.length + (visible.length === 1 ? ' obligation' : ' obligations');
-  for (const record of visible) {
-    const details = document.createElement('details');
-    details.className = 'record';
-    const summary = document.createElement('summary');
-    summary.append(record.title);
-    const context = document.createElement('span');
-    context.textContent = record.place + ' · ' + record.state;
-    summary.append(context);
-    const facts = document.createElement('dl');
-    for (const [label, value] of [['Local observation', record.event], ['Evidence returned to contract', record.evidence], ['Suggested internal action', record.next]]) {
-      const title = document.createElement('dt');
-      title.textContent = label;
-      const description = document.createElement('dd');
-      description.textContent = value;
-      facts.append(title, description);
-    }
-    details.append(summary, facts);
-    queue.append(details);
-  }
+artwork(find('wave'),-1);
+function render(){
+ const term=search.value.trim().toLowerCase();
+ const visible=services.filter(item=>(category==='All services'||category===item[1])&&item.join(' ').toLowerCase().includes(term));
+ find('count').textContent=visible.length+' service'+(visible.length===1?'':'s');
+ find('empty').hidden=visible.length>0;
+ find('cards').replaceChildren();
+ for(const item of visible){
+   const card=document.createElement('button');
+   card.className='card';
+   card.innerHTML='<canvas aria-hidden="true"></canvas><span class="info"><span class="tag">'+item[1]+'</span><h3>'+item[2]+'</h3><p>'+item[3]+'</p><span class="action">Request a quote <span class="arrow">↗</span></span></span>';
+   artwork(card.querySelector('canvas'),services.indexOf(item));
+   card.onclick=()=>openBrief(item);
+   find('cards').append(card);
+ }
 }
-filter.addEventListener('change', render);
-render();
+for(const name of ['All services',...new Set(services.map(item=>item[1]))]){
+ const chip=document.createElement('button');
+ chip.textContent=name;chip.className='chip';
+ chip.onclick=()=>{
+   category=name;
+   for(const other of find('filters').children){
+     other.classList.toggle('active',other===chip);
+     other.setAttribute('aria-pressed',String(other===chip));
+   }
+   render();
+ };
+ find('filters').append(chip);
+}
+find('filters').firstChild.click();
+search.oninput=render;
+function edit(){
+ find('review').hidden=true;form.hidden=false;
+ find('status').textContent='';
+}
+function openBrief(item){
+ current=item;
+ reference=item[0]+'-'+crypto.randomUUID().slice(0,8).toUpperCase();
+ const provider=item[0]==='PROVIDER';
+ form.reset();edit();
+ find('kind').textContent=provider?'Provider submission':'Quote request';
+ find('title').textContent=item[2];find('detail').textContent=item[4];
+ find('description').textContent=provider?'What do you deliver? Include a public work sample.':'What should be working when the job is done?';
+ find('price').textContent=provider?'Pricing basis':'Budget';
+ find('time').textContent=provider?'Availability':'Deadline';
+ dialog.showModal();
+}
+document.querySelectorAll('[data-custom]').forEach(b=>b.onclick=()=>openBrief(['CUSTOM','','Request a service','','Tell us the outcome you need and any constraints. We’ll check for a suitable provider.']));
+document.querySelectorAll('[data-provider]').forEach(b=>b.onclick=()=>openBrief(['PROVIDER','','List a service','','Tell us what you offer and where you work. We’ll review the proposal and confirm terms and publication permission before listing.']));
+form.onsubmit=event=>{
+ event.preventDefault();
+ const data=new FormData(form);
+ const scope=data.get('scope').trim();
+ if(!scope){form.elements.scope.value='';form.reportValidity();return}
+ const subject='['+reference+'] '+current[2];
+ const body=[subject,find('kind').textContent,'',scope,'','Location or tools — '+(data.get('place').trim()||'To confirm'),find('price').textContent+' — '+(data.get('budget').trim()||'Open'),find('time').textContent+' — '+(data.get('timing').trim()||'Flexible'),'Payment preference — '+data.get('payment'),'','Please confirm availability and any fees before sharing my details.'].join('\n');
+ find('message').textContent=body;
+ find('mail').href='mailto:hello@slangstream.com?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+ form.hidden=true;find('review').hidden=false;
+ find('mail').focus();
+};
+find('edit').onclick=()=>{edit();form.elements.scope.focus()};
+find('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(find('message').textContent);find('status').textContent='Copied. Paste into an email to hello@slangstream.com and send.'}
+ catch{find('status').textContent='Select the brief above and copy it manually.'}
+};
 </script>
+</body>
 </html>
